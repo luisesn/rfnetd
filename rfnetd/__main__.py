@@ -10,6 +10,7 @@ from .dwconf import Controls
 from .history import History, import_logs
 from .pipeline import Hub
 from .radio import Radio
+from .stats import Stats
 from .store import StationStore
 from .supervisor import Supervisor
 from .tx import Transmitter
@@ -32,12 +33,13 @@ def main():
     first_run = history.empty()
     n = history.backfill_positions(aprs.parse_line)
     hub = Hub(cfg, store, history)
+    stats = hub.stats = Stats(cfg, history)
     controls = Controls(os.path.join(data_dir, "controls.json"))
     radio = Radio(cfg, hub)
     audio = Streamer(cfg, hub)
     tx = hub.tx = Transmitter(cfg, hub, history, radio, controls)
     sup = Supervisor(cfg, hub, controls)
-    httpd = make_server(cfg, hub, store, sup, radio, audio, controls, history, tx)
+    httpd = make_server(cfg, hub, store, sup, radio, audio, controls, history, tx, stats)
     stop = threading.Event()
 
     if n:
@@ -51,11 +53,21 @@ def main():
         k = 0
         while not stop.wait(60):
             store.save()
+            stats.flush()
             k += 1
             if k % 60 == 0:
                 history.prune()
 
+    def backfill():
+        rows = stats.backfill()
+        if rows:
+            hub.log("Estadísticas: calculadas a partir de %d registros ya guardados" % rows)
+
     threading.Thread(target=saver, daemon=True).start()
+    if first_run:
+        history.skip_backfill_hourly()      # import_logs ya ha pasado por las estadísticas
+    else:
+        threading.Thread(target=backfill, daemon=True).start()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
 
@@ -73,6 +85,8 @@ def main():
     audio.shutdown()
     httpd.shutdown()
     store.save()
+    stats.flush()
+    history.flush()
 
 
 if __name__ == "__main__":

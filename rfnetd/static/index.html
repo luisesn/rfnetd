@@ -90,6 +90,19 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
 .bubble { margin: 3px 0; padding: 3px 6px; border: 1px solid #c8c4bc; background: #f4f2ec; max-width: min(80%, 900px); width: fit-content; }
 .bubble.mine { margin-left: auto; background: #dde6f5; } .bubble.dim { opacity: .6; }
 .bubble summary { cursor: pointer; } .bubble button { margin-top: 3px; }
+.steps span { white-space: nowrap; margin-right: 6px; } .steps .ok { color: #006600; } .steps .no { color: #aa0000; } .steps .wait { color: #777; }
+/* estadísticas */
+#p-stats .cols { grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin: 6px 0; }
+.tile { background: #fff; padding: 6px 8px; } .tile b { display: block; font-size: 20px; line-height: 1.2; } .tile small { color: #666; }
+.card { background: #fff; padding: 8px; margin: 0 0 8px; min-width: 0; position: relative; } .card h3 { font-size: inherit; margin-bottom: 4px; }
+.card svg { display: block; width: 100%; } .card svg text { font-size: 10px; fill: #666; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #666; margin-bottom: 4px; } .keys i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.hbar { display: grid; grid-template-columns: 82px 1fr; gap: 6px; align-items: center; padding: 2px 0; } .hbar div { display: flex; align-items: center; gap: 5px; } .hbar i { display: block; height: 12px; background: #257de0; border-radius: 0 4px 4px 0; min-width: 2px; }
+.tbl { width: 100%; border-collapse: collapse; } .tbl th { text-align: right; color: #666; font-weight: normal; border-bottom: 1px solid #c2c2c2; padding: 3px 6px; } .tbl td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #e7e7e7; font-variant-numeric: tabular-nums; }
+.tbl th:first-child, .tbl td:first-child { text-align: left; } .tbl td { white-space: nowrap; } .tbl tr.pick { cursor: pointer; } .tbl tr.pick:hover { background: #dde6f5; } .tbl tr.sel { background: #0a246a; color: #fff; }
+.xscroll { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+#tip { position: fixed; z-index: 9998; display: none; pointer-events: none; background: #fff; border: 1px solid #888; box-shadow: 2px 2px 4px rgba(0,0,0,.25); padding: 5px 8px; } #tip div { white-space: nowrap; } #tip i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; } #tip span { color: #666; }
 .w-s { width: 120px !important; } .w-m { width: 170px !important; } select.w-s, select.w-m { min-width: 0; }
 .back { display: none; }
 #tx-text { flex: 1; min-width: 120px; }
@@ -121,7 +134,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
 @media (max-width: 760px) {
   /* mapa arriba, estaciones debajo */
   #p-map.on { flex-direction: column; } #p-map .side { width: auto; height: 34%; } #map { min-height: 0; }
-  .leaflet-container { font-size: 13px; }
+  .leaflet-container { font-size: 13px; } .tbl { font-size: 12px; } .tbl th, .tbl td { padding: 7px 3px; }
   /* lista o detalle, no los dos a la vez */
   .md .side { width: 100%; } .md > .detail { display: none; }
   .md.open > .side { display: none; } .md.open > .detail { display: flex; }
@@ -146,7 +159,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div>
   </div>
   <div class="wb-tabs" id="tabs">
-    <span class="wb-tab active" data-t="map">Mapa</span><span class="wb-tab" data-t="msgs">Mensajes</span><span class="wb-tab" data-t="ssid">SSID</span><span class="wb-tab" data-t="radio">Radio</span>
+    <span class="wb-tab active" data-t="map">Mapa</span><span class="wb-tab" data-t="msgs">Mensajes</span><span class="wb-tab" data-t="ssid">SSID</span><span class="wb-tab" data-t="stats">Estadísticas</span><span class="wb-tab" data-t="radio">Radio</span>
     <span class="wb-tab" data-t="dw">Direwolf</span><span class="wb-tab" data-t="audio">Audio</span>
     <span class="wb-tab" data-t="net">Red</span><span class="wb-tab" data-t="events">Eventos</span><span class="wb-tab" data-t="logs">Logs</span>
   </div>
@@ -158,7 +171,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
       <div class="side">
         <div class="row"><label><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
         <div class="row"><label><input type="checkbox" id="showis"> Estaciones solo de Internet</label></div>
-        <div class="row"><b>Estaciones <span id="nst"></span></b></div>
+        <div class="row"><b>Estaciones <span id="nst"></span></b><select id="stsort" class="w-s" title="Orden"><option value="t">recientes</option><option value="d">más cercanas</option><option value="f">más lejanas</option></select></div>
         <div class="sunken" id="stlist"></div>
       </div>
     </div>
@@ -229,6 +242,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
         <div class="row" id="txbox" style="display:none">
           <input type="text" id="tx-to" placeholder="Para (indicativo)" class="w-s" maxlength="9" autocapitalize="characters">
           <input type="text" id="tx-text" placeholder="mensaje APRS (sin acentos ni { | ~)" maxlength="67">
+          <select id="tx-via" class="w-s" title="Por dónde salen los mensajes, sus reintentos y los ack"><option value="rf">por radio</option><option value="is">por Internet</option><option value="both">por ambas</option></select>
           <button id="tx-send">Enviar mensaje</button>
           <button id="tx-status" title="Envía el texto como estado (>)">Estado</button>
           <button id="tx-pos" title="Envía tu posición fija; el texto es el comentario">Posición</button>
@@ -257,6 +271,22 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
         <div class="logbox sunken" id="sd-log"></div>
       </div>
     </div>
+
+    <!-- ESTADÍSTICAS -->
+    <div class="pane" id="p-stats"><div class="scroll">
+      <div class="row"><label for="s-hours">Periodo:</label><select id="s-hours" class="w-m"><option value="24">últimas 24 h</option><option value="168">últimos 7 días</option><option value="720">últimos 30 días</option></select><span class="unit" id="s-info"></span></div>
+      <div class="tiles" id="s-tiles"></div>
+      <div class="cols">
+        <div class="card sunken"><h3 id="s-t1">Paquetes</h3><div id="s-pkt"></div></div>
+        <div class="card sunken"><h3>Ocupación del canal (estimada, %)</h3><div id="s-air"></div></div>
+        <div class="card sunken"><h3>Estaciones más oídas por radio</h3><div id="s-top"></div></div>
+        <div class="card sunken"><h3>Calidad de recepción</h3>
+          <div class="unit">Nivel de audio de cada estación que oímos sin intermediarios. Pulsa una para ver su evolución.</div>
+          <div class="xscroll" id="s-lv"></div><h3 id="s-lt" style="margin-top:8px"></h3><div id="s-lc"></div></div>
+      </div>
+      <details><summary>Ver los datos en tabla</summary><div class="card sunken xscroll" id="s-table"></div></details>
+      <div class="row unit">La ocupación se calcula por el tamaño de las tramas a 1200 baudios más 0,4 s de cabecera; no incluye lo que no se pudo decodificar ni el tráfico IP transmitido.</div>
+    </div></div>
 
     <!-- EVENTOS -->
     <div class="pane" id="p-events"><div class="col grow" style="width:100%">
@@ -291,6 +321,20 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const hhmmss = ts => new Date(ts * 1000).toLocaleTimeString();
+// Distancia y rumbo desde esta estación
+const RAD = Math.PI / 180;
+function distKm(s) {
+  if (!own || s.lat === undefined || s.lat === null) return null;
+  const a = Math.sin((s.lat - own.lat) * RAD / 2) ** 2 + Math.cos(own.lat * RAD) * Math.cos(s.lat * RAD) * Math.sin((s.lon - own.lon) * RAD / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+function bearing(s) {
+  const y = Math.sin((s.lon - own.lon) * RAD) * Math.cos(s.lat * RAD);
+  const x = Math.cos(own.lat * RAD) * Math.sin(s.lat * RAD) - Math.sin(own.lat * RAD) * Math.cos(s.lat * RAD) * Math.cos((s.lon - own.lon) * RAD);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+const kmText = k => k < 10 ? k.toFixed(1).replace(".", ",") + " km" : Math.round(k) + " km";
+function whereText(s) { const k = distKm(s); if (k === null) return ""; return k < .05 ? "aquí" : kmText(k) + " " + ["N", "NE", "E", "SE", "S", "SO", "O", "NO"][Math.round(bearing(s) / 45) % 8]; }
 const ago = s => s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
 // Funciona también detrás de un proxy con prefijo (p. ej. https://host/aprs): las rutas son relativas a la página.
 const BASE = (p => /\/$/.test(p) || /\.[a-z]+$/i.test(p) ? p.replace(/[^/]*$/, "") : p + "/")(location.pathname);
@@ -318,6 +362,7 @@ document.querySelectorAll("#tabs .wb-tab").forEach(t => t.onclick = () => {
   if (tab === "logs") rawFeed.ensure();
   if (tab === "msgs") { loadConvs(); liveMsgs(); unread = 0; showUnread(); }
   if (tab === "ssid") pollSsids(true);
+  if (tab === "stats") pollStats(true);
   tick();
 });
 
@@ -332,7 +377,7 @@ async function pollStatus() {
     const s = lastStatus = await getJSON("/api/status");
     control = s.control;
     $("call").textContent = s.station.callsign;
-    if (!own && (s.station.lat || s.station.lon)) { own = s.station; drawOwn(); map.setView([own.lat, own.lon], 9); }
+    if (!own && (s.station.lat || s.station.lon)) { own = s.station; drawOwn(); map.setView([own.lat, own.lon], 9); stDrawn = 0; }
     const sb = $("sb-procs"); sb.replaceChildren();
     const mk = (name, ok, extra) => { const w = el("span", ""); w.style.marginRight = "10px"; const l = el("span", "wb-led " + (ok === true ? "green" : ok === false ? "red" : "")); w.append(l, document.createTextNode(" " + name + (extra || ""))); sb.appendChild(w); };
     sb.append(el("b", "", s.state + "  "));
@@ -340,6 +385,8 @@ async function pollStatus() {
     mk(s.interface, s.interface_up);
     if (s.ptt) mk("PTT", s.ptt.ok, s.ptt.ok ? "" : ": " + s.ptt.problem);
     if (s.rx_silence > 600) mk("RX", null, ": " + ago(s.rx_silence) + " sin tramas");
+    if (s.igate && s.igate.state) mk("APRS-IS", s.igate.state === "conectado" ? true : s.igate.state === "conectando" ? null : false,
+      (s.igate.state === "conectado" ? (s.igate.server ? " " + s.igate.server : "") : " " + s.igate.state) + " " + ago(s.now - s.igate.since));
     mk("radio", s.radio.enabled ? s.radio.connected : null);
     const c = s.counters;
     $("sb-cnt").textContent = `APRS radio ${c.aprs_rx} · Internet ${c.aprs_ig || 0} · subidos ${c.aprs_gated || 0} · tx ${c.aprs_tx} · IP ${c.ip_packets}` + (c.last_aprs ? ` · último APRS hace ${ago(s.now - c.last_aprs)}` : "");
@@ -540,6 +587,18 @@ function routeText(m, path) {
   return hops.length > 1 ? hops.join(" → ") + " → aquí" : m.src + " → aquí (directo)";
 }
 const delayText = s => s < 1 ? "<1s" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m" + String(Math.round(s % 60)).padStart(2, "0") + "s";
+// Recorrido de un mensaje nuestro: transmitido → repetido → en APRS-IS → confirmado
+function stepsNode(m) {
+  if (m.direction !== "tx" || !m.stages) return null;
+  let s = {}; try { s = JSON.parse(m.stages); } catch (e) { return null; }
+  const onlyIs = (m.path || "").includes("TCPIP"), waiting = m.status === "pending", d = el("div", "t steps");
+  const step = (name, not, g, extra) => d.append(el("span", g ? "ok" : waiting ? "wait" : "no", (g ? "✓ " + name : waiting ? "… " + name : "✗ " + not) + (g && extra ? " " + extra : "")));
+  if (!onlyIs) { step("transmitido", "sin transmitir", s.rf || s.digi); step("repetido", "no se oyó repetido", s.digi, s.digi && "por " + s.digi.who.join(", ")); }
+  step("en APRS-IS", "no subido a APRS-IS", s.is, s.is && "(" + s.is.who.join(", ") + ")");
+  if (m.msgno) step("confirmado", "sin confirmar", m.status === "acked");
+  return d;
+}
+const msgSig = m => [m.status || "", m.tries || "", m.stages || ""].join("|");
 function msgNode(m) {
   const mine = me && m.src === me, d = el("div", "bubble" + (mine ? " mine" : "") + (m.kind === "ack" || m.kind === "rej" ? " dim" : ""));
   const head = el("div", "t", new Date(m.ts * 1000).toLocaleString() + "  " + m.src + " → " + m.dest + (m.heard > 1 ? "  ×" + m.heard : "") + (m.gateway ? "  (IGate " + m.gateway + ")" : "") + (m.msgno ? "  #" + m.msgno : ""));
@@ -556,13 +615,14 @@ function msgNode(m) {
     for (const [k, t] of by) box.append(el("div", "", "↳ " + k + " (" + t.join(", ") + ")"));
     d.append(box);
   }
+  const way = stepsNode(m); if (way) d.append(way);
   const st = TX_STATUS[m.status];
   if (st) d.append(el("div", "t", st.replace("%", m.tries || 1)));
   if (m.direction === "tx" && (m.status === "failed" || m.status === "rejected")) {
     const b = el("button", "", "Reenviar"); b.dataset.tx = "1"; b.disabled = !txInfo || !txInfo.control || !!txInfo.blocked;
     b.onclick = () => txCmd({action: "message", to: m.dest, text: m.text}, "Mensaje reenviado a " + m.dest + " (esperando ack)"); d.append(b);
   }
-  d.dataset.id = m.id; d.dataset.status = m.status || ""; d.dataset.tries = m.tries || ""; return d;
+  d.dataset.id = m.id; d.dataset.sig = msgSig(m); if (m.direction === "tx" && (m.status === "pending" || Date.now() / 1000 - m.ts < 600)) d.dataset.live = "1"; return d;
 }
 const msgParams = extra => qs(Object.assign({conv, q: $("msgq").value.trim(), to: $("msgme").checked ? me : ""}, extra));
 async function loadConvs() {
@@ -640,8 +700,11 @@ async function loadTx() {
   $("tx-info").textContent = !txInfo.control ? "Solo lectura: define [web] password para poder transmitir."
     : !txInfo.enabled ? "Transmisión desactivada ([tx] enabled en rfnetd.conf). Se guardan los mensajes APRS recibidos; las copias repetidas se agrupan en «×N»."
     : (txInfo.blocked ? "⚠ No se puede transmitir ahora: " + txInfo.blocked + ". " : "") +
-      `Sale como ${txInfo.me}>${txInfo.tocall}${txInfo.path.map(p => "," + p).join("")} · ${txInfo.sent_last_hour}/${txInfo.max_per_hour} transmisiones esta hora` +
+      `Sale como ${txInfo.me}>${txInfo.tocall}${txInfo.via === "is" ? ",TCPIP*" : txInfo.path.map(p => "," + p).join("")}${txInfo.via === "both" ? " y por Internet" : ""} · ${txInfo.sent_last_hour}/${txInfo.max_per_hour} transmisiones esta hora` +
       (txInfo.pending.length ? ` · ${txInfo.pending.length} esperando ack` : "");
+  if (document.activeElement !== $("tx-via")) $("tx-via").value = txInfo.via;
+  for (const o of $("tx-via").options) o.disabled = o.value !== "rf" && !!txInfo.aprsis_blocked;
+  $("tx-via").title = txInfo.aprsis_blocked ? "Internet no disponible: " + txInfo.aprsis_blocked : "Por dónde salen los mensajes, sus reintentos y los ack";
   $("ackbox").style.display = on ? "" : "none"; $("tx-autoack").checked = !!txInfo.auto_ack;
   [ "tx-send", "tx-status", "tx-pos" ].forEach(i => $(i).disabled = !!txInfo.blocked);
   document.querySelectorAll("[data-tx]").forEach(b => b.disabled = !on || !!txInfo.blocked);
@@ -663,14 +726,19 @@ $("tx-autoack").onchange = async e => {
   try { await post("/api/tx", {action: "auto_ack", value: e.target.checked}); } catch (err) { $("tx-info").textContent = "✗ " + err.message; }
   loadTx().catch(() => {});
 };
+$("tx-via").onchange = async e => {
+  const v = e.target.value; e.target.blur();
+  try { await post("/api/tx", {action: "via", value: v}); } catch (err) { $("tx-info").textContent = "✗ " + err.message; return; }
+  loadTx().catch(() => {});
+};
 $("tx-pos").onclick = () => txCmd({action: "position", comment: $("tx-text").value}, "Posición enviada");
 $("tx-text").addEventListener("keydown", e => { if (e.key === "Enter") $("tx-send").click(); });
 const txCount = () => { const n = $("tx-text").value.length; $("tx-count").textContent = n + "/67"; $("tx-count").style.color = n >= 60 ? "#aa0000" : ""; };
 $("tx-text").addEventListener("input", txCount); txCount();
 async function refreshPending() {
-  const nodes = [...document.querySelectorAll('#msglog [data-status="pending"]')]; if (!nodes.length) return;
+  const nodes = [...document.querySelectorAll("#msglog [data-live]")]; if (!nodes.length) return;
   const d = await getJSON("/api/messages?ids=" + nodes.map(n => n.dataset.id).join(","));
-  for (const m of d.rows) { const n = $("msglog").querySelector(`[data-id="${m.id}"]`); if (n && (n.dataset.status !== (m.status || "") || n.dataset.tries !== String(m.tries || ""))) n.replaceWith(msgNode(m)); }
+  for (const m of d.rows) { const n = $("msglog").querySelector(`[data-id="${m.id}"]`); if (n && n.dataset.sig !== msgSig(m)) n.replaceWith(msgNode(m)); }
 }
 async function liveMsgs() {
   loadTx().catch(() => {});
@@ -705,6 +773,7 @@ function drawOwn() {
 function popupFor(s) {
   const d = el("div"); d.append(el("b", "", s.call), el("br"));
   const lines = [s.symbol_name, `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`,
+    own && distKm(s) >= .05 ? `a ${kmText(distKm(s))}, rumbo ${Math.round(bearing(s))}°` : null,
     s.speed_kn ? `${Math.round(s.speed_kn * 1.852)} km/h` + (s.course !== undefined ? `, rumbo ${s.course}°` : "") : null,
     s.comment ? "«" + s.comment.trim() + "»" : null, `${s.count} paquetes, hace ${ago(Date.now() / 1000 - s.last_heard)}`,
     isOnly(s) ? "solo oída por Internet (APRS-IS)" : s.via_internet ? "llegó de Internet por el IGate " + s.gateway : null,
@@ -798,12 +867,16 @@ async function pollStations(force) {
   if (!force && !d.full && !d.stations.length && Date.now() - stDrawn < 15000) return;
   stDrawn = Date.now();
   for (const c of Object.keys(stations)) if (d.now - stations[c].last_heard > d.max_age) delete stations[c];
-  const list = Object.values(stations).sort((a, b) => b.last_heard - a.last_heard);
+  const list = Object.values(stations).sort((a, b) => b.last_heard - a.last_heard), order = $("stsort").value;
+  if (order !== "t" && own) {      // las que no tienen posición, al final
+    const k = new Map(list.map(s => [s, distKm(s)])), dir = order === "d" ? 1 : -1;
+    list.sort((a, b) => k.get(a) === null || k.get(b) === null ? (k.get(a) === null) - (k.get(b) === null) : dir * (k.get(a) - k.get(b)));
+  }
   $("nst").textContent = "(" + list.length + ")";
   const box = $("stlist"), top = box.scrollTop; box.replaceChildren();
   for (const s of list) {
     const r = el("div", "st" + (s.call === selected ? " sel" : "")); r.dataset.call = s.call;
-    r.append(el("b", "", s.call), el("small", "", (isOnly(s) ? "Internet · " : "") + (s.lat !== undefined ? "" : "sin posición · ") + "hace " + ago(d.now - s.last_heard) + " · " + s.count + " pkt"));
+    r.append(el("b", "", s.call), el("small", "", (isOnly(s) ? "Internet · " : "") + (s.lat === undefined ? "sin posición · " : own ? whereText(s) + " · " : "") + "hace " + ago(d.now - s.last_heard) + " · " + s.count + " pkt"));
     r.onclick = () => select(s.call, true); box.appendChild(r);
     if (s.lat === undefined) continue;
     if (isOnly(s) && !$("showis").checked && s.call !== selected) { if (markers[s.call]) { markers[s.call].remove(); delete markers[s.call]; } continue; }
@@ -817,6 +890,8 @@ async function pollStations(force) {
   drawRoutes();
 }
 $("allroutes").onchange = drawRoutes;
+$("stsort").value = store.get("rfnetd.stsort") || "t"; if (!$("stsort").value) $("stsort").value = "t";
+$("stsort").onchange = () => { store.set("rfnetd.stsort", $("stsort").value); $("stlist").scrollTop = 0; pollStations(true); };
 try { $("showis").checked = localStorage.getItem("rfnetd.showis") === "1"; } catch (e) {}
 $("showis").onchange = () => { try { localStorage.setItem("rfnetd.showis", $("showis").checked ? "1" : "0"); } catch (e) {} pollStations(true); };
 map.on("zoomend", drawRoutes);
@@ -837,7 +912,7 @@ async function pollSsids(force) {
   const nm = d.groups.reduce((n, g) => n + g.members.length, 0);
   $("sinfo").textContent = d.groups.length + " indicativos · " + nm + " estaciones/SSID";
   const box = $("sgroups"), top = box.scrollTop; box.replaceChildren();
-  const info = m => "hace " + ago(ssidNow - m.last) + " · " + m.pos_n + " pos · " + (m.msg_out + m.msg_in) + " msj" + (m.dir === "ig" && !m.rf_count ? " · Internet" : "");
+  const info = m => (whereText(m) ? whereText(m) + " · " : "") + "hace " + ago(ssidNow - m.last) + " · " + m.pos_n + " pos · " + (m.msg_out + m.msg_in) + " msj" + (m.dir === "ig" && !m.rf_count ? " · Internet" : "");
   for (const g of d.groups) {
     const open = ssidFiltered() || ssidOpen.has(g.base);
     const h = el("div", "st" + (ssidSel && !ssidSel.call && ssidSel.base === g.base ? " sel" : ""));
@@ -935,6 +1010,104 @@ async function pollSsidDetail() {   // refresco del detalle si el usuario no ha 
   old.forEach(n => n.remove()); box.scrollTop = st;
 }
 
+// ---- estadísticas ----
+const S_RX = "#257de0", S_TX = "#f47230";
+const svg = (tag, at, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) e.setAttribute(k, at[k]); if (text !== undefined) e.textContent = text; return e; };
+const num = v => v.toLocaleString("es-ES", {maximumFractionDigits: v < 10 ? 1 : 0});
+function showTip(ev, title, rows) {
+  const t = $("tip"); t.replaceChildren(el("div", "", title));
+  for (const [color, value, name] of rows) { const r = el("div"); if (color) { const i = el("i"); i.style.background = color; r.append(i); } r.append(el("b", "", value + " "), el("span", "", name)); t.append(r); }
+  t.style.display = "block";
+  t.style.left = Math.max(4, Math.min(innerWidth - t.offsetWidth - 4, ev.clientX + 12)) + "px"; t.style.top = Math.max(4, ev.clientY - t.offsetHeight - 12) + "px";
+}
+const hideTip = () => $("tip").style.display = "none";
+document.addEventListener("scroll", hideTip, true);
+const niceMax = v => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 4, 5, 10].map(k => k * p).find(k => k >= v); };
+let sStep = 1;
+const bucketName = ts => { const d = new Date(ts * 1000), day = d.toLocaleDateString("es-ES", {weekday: "short", day: "numeric", month: "short"}); return sStep >= 24 ? day : day + ", " + d.getHours() + ":00" + (sStep > 1 ? " – " + (d.getHours() + sStep) + ":00" : ""); };
+const bucketTick = ts => { const d = new Date(ts * 1000); return sStep === 1 ? d.getHours() + " h" : d.getDate() + "/" + (d.getMonth() + 1); };
+// Marco común: rejilla, eje Y y etiquetas X. Devuelve el svg y las escalas.
+function frame(host, pts, max) {
+  const W = Math.max(240, host.clientWidth), H = 170, L = 34, R = 6, T = 8, B = 18, s = svg("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img"});
+  const y = v => T + (H - T - B) * (1 - v / max), band = (W - L - R) / pts.length, x = i => L + band * i;
+  for (const f of [0, .5, 1]) { s.append(svg("line", {x1: L, x2: W - R, y1: y(max * f), y2: y(max * f), stroke: f ? "#e7e7e7" : "#c2c2c2"}), svg("text", {x: L - 4, y: y(max * f) + 3, "text-anchor": "end"}, num(max * f))); }
+  let lastX = -99, prev = null;
+  pts.forEach((p, i) => { const t = bucketTick(p.ts), cx = x(i) + band / 2; if (t !== prev && cx - lastX > 42 && cx < W - 12) { s.append(svg("text", {x: cx, y: H - 5, "text-anchor": "middle"}, t)); lastX = cx; } prev = t; });
+  return {s, x, y, band, W, H, T, B};
+}
+function columns(host, pts, series, unit) {
+  host.replaceChildren();
+  const keys = el("div", "keys"); for (const q of series) { const k = el("span"), i = el("i"); i.style.background = q.color; k.append(i, q.name); keys.append(k); }
+  const f = frame(host, pts, niceMax(Math.max(...pts.map(p => series.reduce((n, q) => n + q.get(p), 0))))), w = Math.max(1, Math.min(24, f.band - 2));
+  pts.forEach((p, i) => {
+    let base = 0; const g = svg("g", {}), cx = f.x(i) + (f.band - w) / 2, top = series.filter(q => q.get(p) > 0).pop();
+    for (const q of series) {
+      const v = q.get(p); if (!(v > 0)) continue;
+      const y0 = f.y(base) - (base ? 2 : 0), y1 = Math.min(y0 - .5, f.y(base + v)), r = q === top ? Math.min(4, w / 2, y0 - y1) : 0; base += v;
+      g.append(svg("path", {fill: q.color, d: `M${cx},${y0}V${y1 + r}Q${cx},${y1} ${cx + r},${y1}H${cx + w - r}Q${cx + w},${y1} ${cx + w},${y1 + r}V${y0}Z`}));
+    }
+    const hit = svg("rect", {x: f.x(i), y: f.T, width: f.band, height: f.H - f.T - f.B, fill: "transparent"});
+    const on = ev => { g.setAttribute("opacity", ".7"); showTip(ev, bucketName(p.ts), series.map(q => [q.color, num(q.get(p)) + unit, q.name])); };
+    hit.onpointermove = on; hit.onpointerdown = on; hit.onpointerleave = () => { g.removeAttribute("opacity"); hideTip(); };
+    f.s.append(g, hit);
+  });
+  host.append(keys, f.s);
+}
+function levelChart(host, pts, low, high) {
+  host.replaceChildren(); if (!pts.length) return host.append(el("div", "unit", "sin datos en este periodo"));
+  const max = niceMax(Math.max(...pts.map(p => p.hi))), f = frame(host, pts, max), X = i => f.x(i) + f.band / 2;
+  f.s.append(svg("path", {fill: S_RX, opacity: .12, d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.hi)).join("L") + "L" + pts.map((p, i) => X(i) + "," + f.y(p.lo)).reverse().join("L") + "Z"}));
+  for (const [v, n] of [[low, "mínimo"], [high, "máximo"]]) if (v <= max) f.s.append(svg("line", {x1: 34, x2: f.W - 6, y1: f.y(v), y2: f.y(v), stroke: "#666", "stroke-width": 1.5, "stroke-dasharray": "6 4"}), svg("text", {x: f.W - 8, y: f.y(v) - 3, "text-anchor": "end"}, n + " " + v));
+  f.s.append(svg("path", {fill: "none", stroke: S_RX, "stroke-width": 2, "stroke-linejoin": "round", d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.avg)).join("L")}));
+  const cross = svg("line", {y1: f.T, y2: f.H - f.B, stroke: "#c2c2c2", visibility: "hidden"}), dot = svg("circle", {r: 4, fill: S_RX, stroke: "#fff", "stroke-width": 2, visibility: pts.length === 1 ? "visible" : "hidden", cx: X(0), cy: f.y(pts[0].avg)});
+  const hit = svg("rect", {x: 34, y: 0, width: f.W - 40, height: f.H, fill: "transparent"});
+  const on = ev => {
+    const b = f.s.getBoundingClientRect(), i = Math.max(0, Math.min(pts.length - 1, Math.floor(((ev.clientX - b.left) * f.W / b.width - 34) / f.band))), p = pts[i];
+    for (const [k, v] of [["x1", X(i)], ["x2", X(i)], ["visibility", "visible"]]) cross.setAttribute(k, v);
+    for (const [k, v] of [["cx", X(i)], ["cy", f.y(p.avg)], ["visibility", "visible"]]) dot.setAttribute(k, v);
+    showTip(ev, new Date(p.ts * 1000).toLocaleString("es-ES", {weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}), [[S_RX, num(p.avg), "nivel medio"], [null, p.lo + " – " + p.hi, "mínimo – máximo"], [null, num(p.n), "paquetes"]]);
+  };
+  hit.onpointermove = on; hit.onpointerdown = on; hit.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); };
+  f.s.append(cross, dot, hit); host.append(f.s);
+}
+function table(host, head, rows) {
+  const t = el("table", "tbl"), h = el("tr"); head.forEach(x => h.append(el("th", "", x))); t.append(h);
+  for (const r of rows) { const tr = el("tr", r.pick ? "pick" + (r.sel ? " sel" : "") : ""); r.cells.forEach(c => tr.append(el("td", "", c))); if (r.pick) tr.onclick = r.pick; t.append(tr); }
+  host.replaceChildren(t);
+}
+let sAt = 0, sData = null, sCall = null, sBusy = false;
+async function pollStats(force) {
+  if (sBusy || (!force && Date.now() - sAt < 60000)) return;
+  sBusy = true; const hours = $("s-hours").value;
+  try { sData = await getJSON("/api/stats?hours=" + hours); sAt = Date.now(); $("s-info").textContent = ""; } catch (e) { $("s-info").textContent = "error: " + e.message; return; } finally { sBusy = false; }
+  if ($("s-hours").value !== hours) return pollStats(true);
+  drawStats(); if (sCall) pickLevel(sCall);
+}
+const levelState = (v, d) => v < d.low ? "⚠ bajo" : v > d.high ? "⚠ alto" : "✓ bien";
+function drawStats() {
+  const d = sData; if (!d || tab !== "stats") return; sStep = d.step;
+  const per = d.step === 1 ? "por hora" : d.step === 24 ? "por día" : "cada " + d.step + " h", sum = k => d.buckets.reduce((n, b) => n + b[k], 0), sent = b => b.tx + b.digi, air = b => b.air_rx + b.air_tx;
+  const peak = d.buckets.reduce((a, b) => air(b) > air(a) ? b : a), near = d.levels.filter(l => l.km !== null).sort((a, b) => b.km - a.km)[0];
+  const tiles = $("s-tiles"); tiles.replaceChildren();
+  for (const [v, n, s] of [[num(sum("rx")), "paquetes oídos por radio", num(d.stations) + " estaciones"], [num(sum("tx") + sum("digi")), "transmitidos", num(sum("digi")) + " como digipeater"], [num(sum("gated")), "subidos a APRS-IS", num(sum("ig")) + " bajados"],
+    [num(air(peak)) + " %", "ocupación máxima", bucketName(peak.ts)], [d.far ? kmText(d.far.km) : "—", "más lejana por radio", d.far ? d.far.call : ""], [near ? kmText(near.km) : "—", "más lejana sin repetidor", near ? near.call : ""]]) {
+    const t = el("div", "tile sunken"); t.append(el("b", "", v), el("div", "", n), el("small", "", s)); tiles.append(t); }
+  $("s-t1").textContent = "Paquetes " + per;
+  columns($("s-pkt"), d.buckets, [{name: "recibidos por radio", color: S_RX, get: b => b.rx}, {name: "transmitidos", color: S_TX, get: sent}], "");
+  columns($("s-air"), d.buckets, [{name: "recepción", color: S_RX, get: b => b.air_rx}, {name: "transmisión", color: S_TX, get: b => b.air_tx}], " %");
+  const top = $("s-top"), m = d.top.length ? d.top[0].n : 1; top.replaceChildren();
+  for (const t of d.top) { const r = el("div", "hbar"), b = el("div"), i = el("i"); i.style.width = 80 * t.n / m + "%"; b.append(i, el("span", "", num(t.n))); r.append(el("span", "", t.call), b); top.append(r); }
+  if (!d.top.length) top.append(el("div", "unit", "sin datos en este periodo"));
+  table($("s-lv"), ["Estación", "Paquetes", "Nivel", "Rango", "Estado", "Distancia"], d.levels.map(l => ({sel: l.call === sCall, pick: () => { sCall = l.call; drawStats(); pickLevel(l.call); }, cells: [l.call, num(l.n), num(l.avg), l.lo + "–" + l.hi, levelState(l.avg, d), l.km === null ? "—" : kmText(l.km)]})));
+  table($("s-table"), ["Tramo", "Radio", "Transmitidos", "Digipeados", "Subidos", "Bajados", "IP", "Ocupación"], d.buckets.slice().reverse().map(b => ({cells: [bucketName(b.ts), num(b.rx), num(b.tx), num(b.digi), num(b.gated), num(b.ig), num(b.ip), num(air(b)) + " %"]})));
+}
+async function pickLevel(call) {
+  const r = await getJSON("/api/stats?" + qs({hours: $("s-hours").value, call})); if (call !== sCall || !sData) return;
+  $("s-lt").textContent = "Nivel de " + call + " por hora"; const keep = sStep; sStep = +$("s-hours").value > 48 ? 24 : 1; levelChart($("s-lc"), r.rows, sData.low, sData.high); sStep = keep;
+}
+$("s-hours").onchange = () => pollStats(true);
+let sResize = null; addEventListener("resize", () => { clearTimeout(sResize); sResize = setTimeout(() => { if (tab === "stats") { drawStats(); if (sCall) pickLevel(sCall); } }, 200); });
+
 // ---- bucle ----
 async function tick() {
   if (document.hidden) return pollMine().catch(() => {});      // oculta: solo el aviso de mensajes
@@ -943,6 +1116,7 @@ async function tick() {
   if (tab === "logs") jobs.push(rawFeed.live());
   if (tab === "msgs") jobs.push(loadConvs(), liveMsgs());
   if (tab === "ssid") jobs.push(pollSsids(false), pollSsidDetail());
+  if (tab === "stats") jobs.push(pollStats(false));
   if (tab === "radio" || !radioSel) jobs.push(pollRadio());
   if (tab === "dw") jobs.push(loadDw(false));
   if (tab === "net") jobs.push(pollNet());
@@ -957,6 +1131,6 @@ async function loop() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loop(); });
 loop();
 </script>
-<div id="toast"></div>
+<div id="toast"></div><div id="tip"></div>
 </body>
 </html>

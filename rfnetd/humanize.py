@@ -69,6 +69,27 @@ def aprs_packet(p):
     return "%s%s paquete %s — %s" % (prefix, who, p.get("type", "?"), _via(p))
 
 
+# Consejos que Direwolf escribe al arrancar: contienen «can't» o «error» pero no son fallos.
+DW_IGNORE_RE = re.compile(r"^(Don't be surprised|and you see messages like)")
+# Paquetes ajenos mal formados: no son un problema de esta estación, se resumen cada hora.
+DW_DECODE_RE = re.compile(r"Unknown APRS Data Type Indicator|Message number is missing", re.I)
+# Conexión con APRS-IS -> (estado, servidor)
+IS_UP_RE = re.compile(r"Now connected to IGate server (\S+)")
+IS_LOGIN_RE = re.compile(r"^\[ig\] # logresp \S+ (verified|unverified)(?:, server (\S+))?", re.I)
+IS_DOWN_RE = re.compile(r"Error reading from server|Connect to IGate server .* failed|Error writing to IGate|IGate server.*(lost|closed)", re.I)
+
+
+def igate_line(line):
+    """Cambio de estado de la conexión con APRS-IS: (estado, servidor o None), o None."""
+    m = IS_LOGIN_RE.match(line)
+    if m:
+        return ("conectado" if m[1].lower() == "verified" else "sin validar"), m[2]
+    m = IS_UP_RE.search(line)
+    if m:
+        return "conectando", m[1]
+    return ("caído", None) if IS_DOWN_RE.search(line) else None
+
+
 DW_PATTERNS = [
     (re.compile(r"Ready to accept KISS TCP client application (\d+) on port (\d+)"),
      lambda m: ("info", "Direwolf listo: acepta clientes KISS en el puerto %s" % m[2])),
@@ -82,6 +103,11 @@ DW_PATTERNS = [
 
 
 def direwolf_line(line):
+    """(nivel, texto) para Eventos, o None. Nivel «decode»: paquete ajeno mal formado, para el resumen."""
+    if DW_IGNORE_RE.search(line):
+        return None
+    if DW_DECODE_RE.search(line):
+        return "decode", line.strip()
     for rx, fn in DW_PATTERNS:
         m = rx.search(line)
         if m:

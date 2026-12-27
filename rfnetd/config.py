@@ -31,6 +31,9 @@ ptt_autorestart = yes
 # El plazo cuenta desde el último arranque, así que como mucho se reinicia una vez por plazo.
 # 0 = desactivado. Ponlo por encima del mayor silencio normal de tu canal.
 rx_watchdog_minutes = 30
+# Nivel de audio recomendado; fuera de él se avisa en Eventos (una vez al día por estación)
+level_low = 10
+level_high = 110
 
 [tncattach]
 enabled = yes
@@ -67,6 +70,9 @@ max_per_hour = 30
 # Espera antes de cada reintento de un mensaje sin ack (3 valores = 3 reintentos)
 retry_seconds = 30, 60, 120
 # Solo transmite si la radio controlada está en esta frecuencia (MHz); 0 = no comprobar
+# Envío directo a APRS-IS (se elige en la web): usa IGSERVER e IGLOGIN de base_conf y el puerto de solo envío
+aprsis = yes
+aprsis_port = 8080
 require_freq = 0
 # Canales de la radio (por NOMBRE, separados por comas) en los que TAMBIÉN se permite transmitir además de
 # require_freq; p. ej. DATA si lo usas como canal de datos privado. Se compara el nombre, no la frecuencia.
@@ -103,6 +109,8 @@ days = 30
 max_raw_rows = 1000000
 # Guardar también lo que baja de APRS-IS ([ig>tx]); siempre queda en el fichero de log
 igate_raw = no
+# Guardar en una sola fila todas las líneas que Direwolf escribe por paquete
+group_direwolf = yes
 
 [data]
 dir = /var/lib/rfnetd

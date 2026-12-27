@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS positions(id INTEGER PRIMARY KEY AUTOINCREMENT, ts RE
 CREATE INDEX IF NOT EXISTS pos_key ON positions(key, id);
 CREATE INDEX IF NOT EXISTS pos_base ON positions(base, id);
 CREATE INDEX IF NOT EXISTS pos_key_ts ON positions(key, ts);
+CREATE TABLE IF NOT EXISTS hourly(hour INTEGER, kind TEXT, key TEXT, n INTEGER, total REAL, lo REAL, hi REAL,
+  PRIMARY KEY(hour, kind, key)) WITHOUT ROWID;
 """
 BULLETIN_RE = re.compile(r"^(BLN|NWS|SKY|CWA|BOM|ANN)", re.I)
 LOG_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d{3} (.*)$")
@@ -48,7 +50,7 @@ class History:
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(messages)")}
-        for name, ddl in (("status", "TEXT"), ("tries", "INTEGER"), ("copies", "TEXT")):   # envíos propios: pending/sent/acked/rejected/failed
+        for name, ddl in (("status", "TEXT"), ("tries", "INTEGER"), ("copies", "TEXT"), ("stages", "TEXT")):   # envíos propios: pending/sent/acked/rejected/failed
             if name not in cols:
                 self.db.execute("ALTER TABLE messages ADD COLUMN %s %s" % (name, ddl))
         # limpieza de versiones anteriores: las definiciones de telemetría no son mensajes
@@ -57,6 +59,7 @@ class History:
         self.db.commit()
         self.lock = threading.Lock()
         self._last_pos = {}   # clave -> (lat, lon, ts): evita guardar la misma posición una y otra vez
+        self.before_read = None   # lo pone el Hub: vuelca el bloque de Direwolf a medio agrupar
         self.q = queue.Queue()
         threading.Thread(target=self._writer, daemon=True, name="history").start()
 
@@ -91,6 +94,8 @@ class History:
                 self.q.task_done()
 
     def flush(self):
+        if self.before_read:
+            self.before_read()
         self.q.join()
 
     def add_raw(self, id_, ts, src, text):
@@ -132,7 +137,7 @@ class History:
                 return 0
             rows = self.db.execute("SELECT ts, text FROM raw WHERE src='direwolf' ORDER BY id").fetchall()
         n = 0
-        for ts, text in rows:
+        for ts, text in ((t, ln) for t, block in rows for ln in block.split("\n")):
             pkt = parse_line(text)
             if pkt and "lat" in pkt and pkt["dir"] not in ("tx", "digi", "gated"):
                 self.add_position(ts, pkt.get("name") or pkt["src"], pkt)
@@ -162,6 +167,60 @@ class History:
                          ("SELECT dest k, COUNT(*) n, MAX(ts) t FROM messages WHERE kind = 'msg' GROUP BY dest", ()))
         return tuple({r["k"]: (r["n"], r["t"]) for r in rows} for rows in res)
 
+    # --- estadísticas por hora ---
+    HOURLY_SQL = ("INSERT INTO hourly VALUES(?,?,?,?,?,?,?) ON CONFLICT(hour, kind, key) DO UPDATE SET n = n + excluded.n, "
+                  "total = total + excluded.total, lo = MIN(lo, excluded.lo), hi = MAX(hi, excluded.hi)")
+
+    def add_hourly(self, rows):
+        with self.lock:
+            self.db.executemany(self.HOURLY_SQL, [k + tuple(v) for k, v in rows.items()])
+            self.db.commit()
+
+    def hourly(self, since_hour, kind="", key=""):
+        where, args = "hour >= ?", [since_hour]
+        if kind:
+            where += " AND kind = ? AND key = ?"; args += [kind, key]
+        return self._read(("SELECT * FROM hourly WHERE %s ORDER BY hour" % where, args))[0]
+
+    def backfill_hourly(self, acc, until):
+        """Una sola vez: pasa al acumulador las líneas de Direwolf anteriores a «until» y guarda el resultado."""
+        with self.lock:
+            if self.db.execute("PRAGMA user_version").fetchone()[0] >= 2:
+                return 0
+        n, last = 0, 0
+        while True:
+            rows = self._read(("SELECT id, ts, src, text FROM raw WHERE id > ? ORDER BY id LIMIT 5000", (last,)))[0]
+            if not rows:
+                break
+            last = rows[-1]["id"]
+            for r in rows:
+                if r["src"] == "direwolf" and r["ts"] < until:
+                    for ln in r["text"].split("\n"):
+                        acc.line(r["ts"], ln)
+                    n += 1
+            time.sleep(0.05)      # deja sitio al resto del servicio
+        with self.lock:           # todo o nada: si se corta antes, se repite entero en el siguiente arranque
+            self.db.executemany(self.HOURLY_SQL, [k + tuple(v) for k, v in acc.rows.items()])
+            self.db.execute("PRAGMA user_version = 2")
+            self.db.commit()
+        return n
+
+    def skip_backfill_hourly(self):
+        with self.lock:
+            self.db.execute("PRAGMA user_version = 2")
+            self.db.commit()
+
+    def last_positions(self, keys):
+        """{clave: (lat, lon)} de la última posición guardada."""
+        if not keys:
+            return {}
+        res = self._read(*[("SELECT lat, lon FROM positions WHERE key = ? ORDER BY id DESC LIMIT 1", (k,)) for k in keys])
+        return {k: (r[0]["lat"], r[0]["lon"]) for k, r in zip(keys, res) if r}
+
+    def radio_positions(self, since):
+        """Posiciones distintas oídas por radio (no las que un IGate trajo de Internet)."""
+        return self._read(("SELECT DISTINCT key, lat, lon FROM positions WHERE ts >= ? AND dir = 'rx' AND gateway IS NULL", (since,)))[0]
+
     # --- mensajes APRS ---
     def add_message(self, ts, pkt, status=None, tries=None):
         """Guarda un mensaje; las copias repetidas (digipeaters, reintentos) solo suben 'heard'.
@@ -189,6 +248,27 @@ class History:
                  json.dumps(pkt["path"]), conv, status, tries))
             self.db.commit()
             return cur.lastrowid
+
+    def delete_message(self, id_):
+        with self.lock:
+            self.db.execute("DELETE FROM messages WHERE id=?", (id_,))
+            self.db.commit()
+
+    def mark_stage(self, dest, msgno, text, stage, ts, who=()):
+        """Anota por dónde ha pasado un mensaje nuestro. stage: rf (transmitido), digi (repetido), is (en APRS-IS)."""
+        with self.lock:
+            r = self.db.execute("SELECT id, stages FROM messages WHERE direction='tx' AND kind IN ('msg','bulletin') AND dest=? "
+                                "AND IFNULL(msgno,'')=? AND text=? AND ts > ? ORDER BY id DESC LIMIT 1",
+                                (dest, msgno or "", text, ts - 3600)).fetchone()
+            if not r:
+                return None
+            st = json.loads(r[1] or "{}")
+            s = st.setdefault(stage, {"ts": round(ts, 1), "n": 0, "who": []})
+            s["n"] += 1
+            s["who"] += [w for w in who if w not in s["who"]][:10]
+            self.db.execute("UPDATE messages SET stages=? WHERE id=?", (json.dumps(st), r[0]))
+            self.db.commit()
+            return r[0]
 
     def set_status(self, id_, status):
         with self.lock:
@@ -318,6 +398,7 @@ class History:
             self.db.execute("DELETE FROM raw WHERE ts < ?", (cutoff,))
             self.db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
             self.db.execute("DELETE FROM positions WHERE ts < ?", (cutoff,))
+            self.db.execute("DELETE FROM hourly WHERE hour < ?", (int(cutoff // 3600) - 335 * 24,))    # un año
             n = self.db.execute("SELECT COUNT(*) FROM raw").fetchone()[0]
             if n > self.max_raw_rows:
                 self.db.execute("DELETE FROM raw WHERE id IN (SELECT id FROM raw ORDER BY id LIMIT ?)", (n - self.max_raw_rows,))

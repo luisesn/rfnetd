@@ -4,6 +4,7 @@ Construye tramas AX.25 UI y las entrega por KISS TCP a Direwolf, que gestiona CS
 Solo transmite si [tx] enabled = yes, hay indicativo propio y (si hay radio controlada) la radio
 está en la frecuencia APRS y no está en scan.
 """
+import http.client
 import re
 import socket
 import threading
@@ -74,7 +75,69 @@ def _lon(v):
     return "%03d%05.2f%s" % (d, (v - d) * 60, h)
 
 
+class AprsIs:
+    """Envío directo a APRS-IS por el puerto de solo envío (HTTP), aparte de la sesión de Direwolf.
+
+    Toma servidor y credenciales de IGSERVER / IGLOGIN del direwolf.conf base; el passcode no se registra nunca.
+    """
+
+    def __init__(self, cfg, me):
+        self.me, self.path = me, cfg.get("direwolf", "base_conf")
+        self.on, self.port = cfg.bool("tx", "aprsis"), cfg.int("tx", "aprsis_port")
+
+    def _login(self):
+        server = passcode = None
+        try:
+            with open(self.path) as f:
+                for line in f:
+                    w = line.split()
+                    if len(w) >= 2 and w[0].upper() == "IGSERVER":
+                        server = w[1]
+                    elif len(w) >= 3 and w[0].upper() == "IGLOGIN" and w[1].upper().split("-")[0] == self.me.split("-")[0]:
+                        passcode = w[2]
+        except OSError:
+            pass
+        return server, passcode
+
+    def blocked(self):
+        if not self.on:
+            return "envío a APRS-IS desactivado ([tx] aprsis)"
+        server, passcode = self._login() if self.path else (None, None)
+        if not server or not passcode:
+            return "falta IGSERVER o IGLOGIN de %s en el direwolf.conf base" % self.me.split("-")[0]
+        return None
+
+    def send(self, packet):
+        server, passcode = self._login()
+        body = ("user %s pass %s vers rfnetd 1.0\r\n%s\r\n" % (self.me, passcode, packet)).encode("ascii")
+        try:
+            infos = socket.getaddrinfo(server, self.port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise TxError("APRS-IS: no se encuentra %s (%s)" % (server, e.strerror or e))
+        addrs = list(dict.fromkeys(i[4][0] for i in sorted(infos, key=lambda i: i[0] != socket.AF_INET)))
+        why = "sin respuesta"
+        for addr in addrs[:3]:
+            con = http.client.HTTPConnection(addr, self.port, timeout=4)
+            try:
+                con.request("POST", "/", body, {"Host": server, "Content-Type": "application/octet-stream",
+                                                "Accept-Type": "text/plain", "Accept": "text/plain"})
+                code = con.getresponse().status
+            except (OSError, http.client.HTTPException) as e:
+                why = type(e).__name__
+                continue
+            finally:
+                con.close()
+            if code in (200, 204):
+                return
+            why = {403: "passcode rechazado", 409: "ya hay una sesión con este indicativo en el servidor"}.get(code, "HTTP %d" % code)
+            if code != 409:       # 409: es el mismo servidor que usa Direwolf; se prueba con otro
+                break
+        raise TxError("APRS-IS: %s" % why)
+
+
 class Transmitter:
+    VIA_NAMES = {"rf": "radio", "is": "Internet", "both": "radio e Internet"}
+
     def __init__(self, cfg, hub, history, radio, controls=None):
         self.cfg, self.hub, self.history, self.radio = cfg, hub, history, radio
         self.controls = controls
@@ -91,6 +154,13 @@ class Transmitter:
         self.auto_ack = cfg.bool("tx", "auto_ack")
         try:   # lo elegido en la web manda sobre rfnetd.conf
             self.auto_ack = bool(controls.get("auto_ack"))
+        except (AttributeError, KeyError):
+            pass
+        self.aprsis = AprsIs(cfg, self.me)
+        self.via = "rf"
+        try:
+            if controls.get("tx_via") in self.VIA_NAMES:
+                self.via = controls.get("tx_via")
         except (AttributeError, KeyError):
             pass
         self.symbol = (cfg.get("tx", "symbol") + "/-")[:2]
@@ -117,10 +187,17 @@ class Transmitter:
                 hub.log("TX: %d mensaje(s) pendientes de un arranque anterior marcados como fallidos" % n, "warn")
 
     # --- comprobaciones ---
-    def blocked(self):
-        """None si se puede transmitir; si no, el motivo."""
+    def blocked(self, via=None):
+        """None si se puede enviar por la vía elegida (con «both» basta una de las dos); si no, el motivo."""
         if not self.enabled:
             return "transmisión desactivada: define [tx] enabled = yes e indicativo propio"
+        via = via or self.via
+        if via == "is":
+            return self.aprsis.blocked()
+        rf = self._rf_blocked()
+        return rf if via == "rf" or self.aprsis.blocked() else None
+
+    def _rf_blocked(self):
         if getattr(self.hub, "ptt_problem", None):
             return "PTT de Direwolf: " + self.hub.ptt_problem
         if self.radio.enabled:
@@ -157,17 +234,41 @@ class Transmitter:
             s.sendall(data)
             time.sleep(0.2)   # deja a Direwolf leer la trama antes de cerrar
 
-    def _transmit(self, info, dest=None, force=False):
-        why = self.blocked()
+    def _transmit(self, info, force=False, via=None):
+        """Envía por radio, APRS-IS o ambos. Con «both» basta con que funcione una vía. Devuelve las que funcionaron."""
+        via = via or self.via
+        why = self.blocked(via)
         if why:
             raise TxError(why)
         self._reserve(time.time(), force)
-        frame = ax25_ui(self.me, dest or self.tocall, self.path, info.encode("ascii"))
+        done, errors = [], []
+        for way in ("rf", "is") if via == "both" else (via,):
+            try:
+                (self._tx_rf if way == "rf" else self._tx_is)(info)
+                done.append(way)
+            except TxError as e:
+                errors.append(str(e))
+        if not done:
+            raise TxError("; ".join(errors))
+        for e in errors:
+            self.hub.log("TX: solo salió por %s: %s" % (self.VIA_NAMES[done[0]], e), "warn")
+        return done
+
+    def _tx_rf(self, info):
+        why = self._rf_blocked()
+        if why:
+            raise TxError(why)
+        frame = ax25_ui(self.me, self.tocall, self.path, info.encode("ascii"))
         try:
             self._send_kiss(kiss_encode(frame))
         except OSError as e:
             raise TxError("no se pudo hablar con Direwolf (%s:%s): %s" % (self.host, self.port, e))
         self.hub.log_src("rfnetd", "TX APRS %s>%s%s:%s" % (self.me, self.tocall, "".join("," + p for p in self.path), info))
+
+    def _tx_is(self, info):
+        packet = "%s>%s,TCPIP*:%s" % (self.me, self.tocall, info)
+        self.aprsis.send(packet)
+        self.hub.log_src("rfnetd", "TX APRS-IS " + packet)
 
     def send_message(self, to, text):
         to = to.strip().upper()
@@ -181,14 +282,28 @@ class Transmitter:
             self.msgno = self.msgno % 99999 + 1
             msgno = str(self.msgno)
         info = ":%-9s:%s%s" % (to, text, ("{" + msgno) if msgno else "")
-        self._transmit(info)
+        via = self.via
+        # Se guarda antes de transmitir: así el eco de Direwolf y un ack rápido ya encuentran el mensaje.
         row = self.history.add_message(time.time(), {
             "src": self.me, "to": to, "text": text, "msgno": msgno, "dir": "tx", "gateway": None,
-            "path": self.path}, status="pending" if msgno else "sent", tries=1)
+            "path": self.path if via != "is" else ["TCPIP*"]}, status="pending" if msgno else "sent", tries=1)
+        wait = self.waits[0] if self.waits else 30
         if msgno and row:
             with self.lock:
-                self.pending[(to, msgno)] = {"row": row, "info": info, "tries": 1,
-                                             "next": time.time() + (self.waits[0] if self.waits else 30)}
+                self.pending[(to, msgno)] = {"row": row, "info": info, "tries": 1, "via": via, "next": time.time() + wait + 30}
+        try:
+            done = self._transmit(info, via=via)
+        except TxError:
+            with self.lock:
+                self.pending.pop((to, msgno), None)
+            if row:
+                self.history.delete_message(row)
+            raise
+        with self.lock:
+            if (to, msgno) in self.pending:
+                self.pending[(to, msgno)]["next"] = time.time() + wait
+        if "is" in done:
+            self.history.mark_stage(to, msgno, text, "is", time.time(), ["envío directo"])
         return {"id": row, "msgno": msgno}
 
     def send_status(self, text):
@@ -200,6 +315,14 @@ class Transmitter:
             raise TxError("define [station] lat y lon para enviar la posición")
         comment = clean_text(comment, 43) if comment.strip() else ""
         self._transmit("!%s%s%s%s%s" % (_lat(lat), self.symbol[0], _lon(lon), self.symbol[1], comment))
+
+    def on_own(self, pkt):
+        """Copias de nuestros mensajes que ve Direwolf: transmitido, repetido por un digipeater o subido a APRS-IS."""
+        if pkt["src"] != self.me or pkt.get("type") != "message" or pkt["text"][:3].lower() in ("ack", "rej"):
+            return
+        stage, who = {"tx": ("rf", []), "rx": ("digi", pkt["digis"]), "gated": ("is", ["nuestro IGate"])}.get(pkt["dir"], (None, []))
+        if stage and (stage != "digi" or who):
+            self.history.mark_stage(pkt["to"], pkt.get("msgno"), pkt["text"], stage, time.time(), who)
 
     # --- recepción: ack de nuestros mensajes y ack automático de los recibidos ---
     def on_packet(self, pkt):
@@ -241,13 +364,15 @@ class Transmitter:
                     self._settle(key, "failed", "sin confirmación de %s tras %d envíos" % (key[0], st["tries"]))
                     continue
                 try:
-                    self._transmit(st["info"])
+                    done = self._transmit(st["info"], via=st["via"])
                 except TxError as e:
                     self._settle(key, "failed", "no se pudo reintentar a %s: %s" % (key[0], e))
                     continue
                 st["tries"] += 1
                 st["next"] = time.time() + (self.waits[st["tries"] - 1] if st["tries"] - 1 < len(self.waits) else self.waits[-1])
                 self.history.set_tries(st["row"], st["tries"])
+                if "is" in done:
+                    self.history.mark_stage(key[0], key[1], st["info"][11:].rpartition("{")[0], "is", time.time(), ["envío directo"])
                 self.hub.log("TX: reintento %d del mensaje #%s a %s" % (st["tries"], key[1], key[0]))
 
     def _settle(self, key, status, why):
@@ -260,6 +385,16 @@ class Transmitter:
     def start(self):
         if self.enabled:
             threading.Thread(target=self._retry_loop, daemon=True).start()
+
+    def set_via(self, via):
+        if via not in self.VIA_NAMES:
+            raise ValueError("vía desconocida")
+        why = self.aprsis.blocked() if via != "rf" else None
+        if why:
+            raise TxError(why)
+        self.via = via
+        if self.controls:
+            self.controls.set("tx_via", via)
 
     def set_auto_ack(self, on):
         self.auto_ack = bool(on)
@@ -275,5 +410,5 @@ class Transmitter:
             n = len([t for t in self.sent if t > time.time() - 3600])
         return {"enabled": self.enabled, "blocked": self.blocked(), "me": self.me, "path": self.path,
                 "tocall": self.tocall, "pending": pend, "sent_last_hour": n, "max_per_hour": self.max_per_hour,
-                "auto_ack": self.auto_ack, "max_text": MAX_TEXT, "require_freq": self.require_freq,
+                "via": self.via, "aprsis_blocked": self.aprsis.blocked(), "auto_ack": self.auto_ack, "max_text": MAX_TEXT, "require_freq": self.require_freq,
                 "allow_channels": self.allow_channels}

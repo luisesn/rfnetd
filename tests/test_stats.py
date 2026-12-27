@@ -1,0 +1,70 @@
+import os
+import tempfile
+import time
+import unittest
+
+from rfnetd import aprs
+from rfnetd.config import Config
+from rfnetd.history import History
+from rfnetd.pipeline import Hub
+from rfnetd.stats import Stats, airtime, distance_km, parse_level
+from rfnetd.store import StationStore
+
+
+class StatsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        cfg = Config()
+        for sec, key, v in (("logs", "dir", os.path.join(tmp, "logs")), ("station", "callsign", "N0CALL-5"),
+                            ("station", "lat", "40"), ("station", "lon", "-3")):
+            cfg.cp.set(sec, key, v)
+        self.hist = History(os.path.join(tmp, "h.db"))
+        self.hub = Hub(cfg, StationStore(os.path.join(tmp, "s.json")), self.hist)
+        self.stats = self.hub.stats = Stats(cfg, self.hist)
+
+    def test_parse_level(self):
+        self.assertEqual(parse_level("Digipeater WIDE2 (probably EA1D-3) audio level = 28(4/3)   [NONE]   _|||"), ("EA1D-3", 28))
+        self.assertEqual(parse_level("EA1AAA-9 audio level = 14(3/3)   [NONE]"), ("EA1AAA-9", 14))
+        self.assertIsNone(parse_level("Digipeater WIDE2 audio level = 28(4/3)"))
+        self.assertIsNone(parse_level("[0.3] EA1AAA>APRS:>audio"))
+
+    def test_distance_and_airtime(self):
+        self.assertAlmostEqual(distance_km(40, -3, 41, -3), 111.2, delta=.3)
+        self.assertAlmostEqual(airtime(aprs.parse_line("[0.3] EA1AAA>APRS:>" + "x" * 99)), .4 + 118 * 8 * 1.03 / 1200, places=3)
+
+    def test_report(self):
+        for i in range(3):
+            self.hub.ingest("direwolf", "Digipeater EA1D-3 audio level = %d(4/3)   [NONE]" % (20 + i * 10))
+            self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS,EA1D-3*:!4100.00N/00300.00W>x")
+            self.hub.ingest("direwolf", "[rx>ig] EA1AAA>APRS,EA1D-3*,qAR,N0CALL-5:!4100.00N/00300.00W>x")
+        self.hub.ingest("direwolf", "[0L] N0CALL-5>APRS:>yo")
+        r = self.stats.report(24)
+        last = r["buckets"][-1]
+        self.assertEqual((len(r["buckets"]), last["rx"], last["gated"], last["tx"]), (24, 3, 3, 1))
+        self.assertEqual(r["top"], [{"call": "EA1AAA", "n": 3}])
+        self.assertEqual((r["levels"][0]["call"], r["levels"][0]["avg"], r["levels"][0]["lo"], r["levels"][0]["hi"]), ("EA1D-3", 30, 20, 40))
+        self.assertEqual(r["far"]["call"], "EA1AAA")
+        self.assertGreater(last["air_rx"], 0)
+        self.assertEqual(self.stats.level_series("EA1D-3", 24)[0]["n"], 3)
+        for hours in (168, 720):
+            self.assertEqual(sum(b["rx"] for b in self.stats.report(hours)["buckets"]), 3)
+
+    def test_level_warning_once_a_day(self):
+        now = time.time()
+        warns = [self.stats.level("EA1AAA", 4, now + i) for i in range(40)]
+        self.assertEqual(len([w for w in warns if w]), 1)
+        self.assertIn("bajo", next(w for w in warns if w))
+        self.assertFalse(any(self.stats.level("EA1BBB", 40, now + i) for i in range(40)))
+
+    def test_backfill_once_and_only_before_start(self):
+        old = self.stats.started - 7200
+        self.hist.add_raw(1, old, "direwolf", "EA1D-3 audio level = 30(4/3)\n[0.3] EA1D-3>APRS:>a")
+        self.hist.add_raw(2, self.stats.started + 5, "direwolf", "[0.3] EA1D-3>APRS:>ya contado en directo")
+        self.hist.flush()
+        self.assertEqual(self.stats.backfill(), 1)
+        self.assertEqual(self.stats.backfill(), 0)
+        self.assertEqual(sum(b["rx"] for b in self.stats.report(24)["buckets"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

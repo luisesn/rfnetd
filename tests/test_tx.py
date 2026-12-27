@@ -239,5 +239,93 @@ class Sending(unittest.TestCase):
         self.assertIn("Direwolf", str(e.exception))
 
 
+
+class FakeAprsServer:
+    """Puerto de solo envío: responde los códigos indicados y guarda lo recibido."""
+
+    def __init__(self, *codes):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        self.got, codes = [], list(codes)
+        got = self.got
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                got.append((self.headers["Content-Type"], self.rfile.read(int(self.headers["Content-Length"])).decode()))
+                self.send_response(codes.pop(0) if len(codes) > 1 else codes[0])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class ViaInternet(unittest.TestCase):
+    def setup_tx(self, tmp, *codes, radio=None):
+        srv = FakeAprsServer(*codes)
+        self.addCleanup(srv.close)
+        base = os.path.join(tmp, "dw.conf")
+        with open(base, "w") as f:
+            f.write("MYCALL EA1TST-5\nIGSERVER 127.0.0.1\nIGLOGIN EA1TST-5 12345\n")
+        t, hist = make(radio, "aprsis_port = %d\n[direwolf]\nbase_conf = %s\n" % (srv.srv.server_address[1], base), tmp)
+        return t, hist, srv
+
+    def test_internet_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, hist, srv = self.setup_tx(tmp, 204, radio=FakeRadio(True, connected=False))
+            t.set_via("is")                       # sin radio también se puede
+            r = t.send_message("EA1AAA-1", "hola")
+            self.assertEqual(t.frames, [])
+            self.assertEqual(srv.got, [("application/octet-stream", "user EA1TST-5 pass 12345 vers rfnetd 1.0\r\n"
+                                        "EA1TST-5>APZRFN,TCPIP*::EA1AAA-1 :hola{%s\r\n" % r["msgno"])])
+            self.assertIn("directo", hist.messages()[0]["stages"])
+            self.assertFalse([x for x in t.hub.logs if "12345" in x])     # el passcode no llega a los logs
+
+    def test_both_survives_one_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, hist, srv = self.setup_tx(tmp, 403)
+            t.set_via("both")
+            t.send_message("EA1AAA-1", "hola")
+            self.assertEqual(len(t.frames), 1)
+            self.assertTrue([x for x in t.hub.logs if "solo salió por radio" in x and "passcode rechazado" in x])
+
+    def test_failed_send_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, hist, srv = self.setup_tx(tmp, 403)
+            t.set_via("is")
+            with self.assertRaises(TxError):
+                t.send_message("EA1AAA-1", "hola")
+            self.assertEqual((hist.messages(), t.pending), ([], {}))
+
+    def test_unavailable_without_login(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t, _ = make(tmp=tmp)
+            with self.assertRaises(TxError):
+                t.set_via("is")
+            self.assertEqual(t.via, "rf")
+
+
+class Stages(unittest.TestCase):
+    def test_path_of_a_message(self):
+        import json
+        from rfnetd import aprs
+        with tempfile.TemporaryDirectory() as tmp:
+            t, hist = make(tmp=tmp)
+            n = t.send_message("EA1AAA-1", "hola")["msgno"]
+            info = "::EA1AAA-1 :hola{" + n
+            for ln in ("[0L] EA1TST-5>APZRFN,WIDE1-1" + info, "[0.3] EA1TST-5>APZRFN,EA1D-3*" + info,
+                       "[rx>ig] EA1TST-5>APZRFN,EA1D-3*,qAR,EA1TST-5" + info, "[0.3] EA1BBB>APZRFN,EA1D-3*" + info):
+                t.on_own(aprs.parse_line(ln))
+            st = json.loads(hist.messages()[0]["stages"])
+            self.assertEqual({k: (v["n"], v["who"]) for k, v in st.items()},
+                             {"rf": (1, []), "digi": (1, ["EA1D-3"]), "is": (1, ["nuestro IGate"])})
+
+
 if __name__ == "__main__":
     unittest.main()

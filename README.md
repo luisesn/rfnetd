@@ -12,6 +12,7 @@ audio en directo, histórico completo y una web con estilo *WinBox legacy*.
 - **SSID**: estaciones agrupadas por indicativo base (EA1ABC → -1, -7, -9…), con filtro por texto, SSID y
   tiempo, y el histórico de posiciones y mensajes de cada una (o de todos sus SSID), con rastro en el mapa.
 - **Mensajes** APRS con conversaciones y boletines (histórico completo, carga dinámica).
+- **Estadísticas**: paquetes, ocupación estimada del canal, estaciones más oídas, distancias y nivel de audio por estación.
 - **Radio**: canal, frecuencia, señal, squelch y scan del TK-780.
 - **Direwolf**: opciones habituales (módem, tiempos, baliza, digipeater, IGate…) sin tocar tu `direwolf.conf`.
 - **Audio** de la radio en el navegador, a la vez que Direwolf (ALSA `dsnoop`).
@@ -63,10 +64,11 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 | `GET /api/events?after=N`, `/api/logs?src=…&after=N` | tiempo real (ids crecientes) |
 | `GET /api/history/events`, `/api/history/raw` | histórico: `before`, `until`, `q`, `limit`, `src`. Con `q` busca por tramos: repetir con `before=next` hasta `done` |
 | `GET /api/conversations`, `/api/messages` | mensajes APRS: `conv`, `before`, `after`, `q`, `to` |
-| `GET/POST /api/tx` | transmisión APRS: `{"action":"message\|status\|position",…}` (ver sección Transmitir) |
+| `GET/POST /api/tx` | transmisión APRS: `{"action":"message\|status\|position\|via\|auto_ack",…}` (ver sección Transmitir) |
 | `GET /api/stations` | estaciones con posición, ruta y rastro; con `boot=…&after=N`, solo las que han cambiado |
 | `GET/POST /api/radio` | TK-780: `{"action":"channel\|monitor\|scan",…}` |
 | `GET/POST /api/direwolf` | `{"action":"start\|stop\|restart\|apply","options":{…}}` |
+| `GET /api/stats` | estadísticas: `hours` (máx. 720); con `call=…`, nivel de audio por hora de esa estación |
 | `GET /api/network`, `/api/audio`, `/stream` | interfaz, audio, MP3 en directo |
 
 ## Notas sobre APRS
@@ -93,7 +95,11 @@ Con `[tx] enabled = yes` y `[web] password`, la pestaña **Mensajes** permite en
   Los destinos `BLN…`/`NWS…` se envían una vez, sin ack.
 - **Estado** y **posición fija** (la de `[station]`), de un solo disparo.
 
-Cada envío pide confirmación en la web y queda en el histórico. No se transmite si no hay indicativo propio,
+En la web se elige la **vía**: radio, Internet o ambas. Por Internet se usa el puerto de solo envío de APRS-IS (HTTP 8080)
+con `IGSERVER` e `IGLOGIN` del `base_conf`, sin tocar la sesión de Direwolf; se desactiva con `aprsis = no`. Cada mensaje
+muestra hasta dónde llegó: transmitido, repetido por un digipeater, subido a APRS-IS y confirmado.
+
+Cada envío queda en el histórico. Por radio no se transmite si no hay indicativo propio,
 si la radio no está en `require_freq` ni en un canal de `allow_channels` (por nombre, p. ej. `DATA`), está en scan o desconectada, si se supera `max_per_hour` o si no pasa
 `min_interval`. Con `auto_ack = yes` también se confirman los mensajes recibidos para esta estación.
 Los envíos pendientes se pierden si se reinicia el servicio (quedan marcados como fallidos).

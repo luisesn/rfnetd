@@ -1,0 +1,167 @@
+"""Estadísticas por hora: paquetes, ocupación del canal, estaciones oídas y nivel de audio.
+
+Se acumulan en memoria y se vuelcan a la base de datos cada minuto (cuida la SD).
+"""
+import math
+import re
+import threading
+import time
+
+from . import aprs
+
+# «Digipeater WIDE2 (probably EA1ABC-3) audio level = 28(4/3) …»: el nivel es de quien transmitió, no del origen.
+LEVEL_RE = re.compile(r"^(?:Digipeater )?(\S+?)(?: \(probably (\S+)\))? audio level = (\d+)\(")
+OVERHEAD = 0.4     # s de cabecera y cola (TXDELAY + TXTAIL) que se suponen en cada transmisión
+
+
+def parse_level(text):
+    """(indicativo, nivel) de una línea «audio level» de Direwolf, o None."""
+    m = LEVEL_RE.match(text)
+    if not m:
+        return None
+    call = (m[2] or m[1]).upper()
+    return None if aprs.ALIAS_RE.match(call) else (call, int(m[3]))
+
+
+def airtime(pkt, baud=1200):
+    """Segundos de canal estimados para una trama AX.25 (direcciones, control, PID, FCS y bits de relleno)."""
+    size = 7 * (2 + len(pkt["path"])) + 2 + len(pkt["info"]) + 2
+    return size * 8 * 1.03 / baud + OVERHEAD
+
+
+def distance_km(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 12742 * math.asin(min(1.0, math.sqrt(a)))
+
+
+class Accumulator:
+    """(hora, tipo, clave) -> [n, total, mín, máx]"""
+
+    def __init__(self):
+        self.rows = {}
+
+    def add(self, ts, kind, key, value=0.0):
+        r = self.rows.setdefault((int(ts // 3600), kind, key), [0, 0.0, value, value])
+        r[0] += 1
+        r[1] += value
+        r[2], r[3] = min(r[2], value), max(r[3], value)
+
+    def packet(self, ts, pkt):
+        d = pkt["dir"]
+        self.add(ts, "pkt", d)
+        if d == "rx":
+            self.add(ts, "src", pkt.get("gateway") or pkt["src"])
+        if d in ("rx", "tx", "digi"):
+            self.add(ts, "air", "rx" if d == "rx" else "tx", airtime(pkt))
+
+    def line(self, ts, text):
+        lv = parse_level(text)
+        if lv:
+            self.add(ts, "level", lv[0], lv[1])
+            return
+        pkt = aprs.parse_line(text)
+        if pkt:
+            self.packet(ts, pkt)
+
+
+class Stats:
+    def __init__(self, cfg, history):
+        self.history = history
+        self.lock = threading.Lock()
+        self.acc = Accumulator()
+        self.lat, self.lon = cfg.float("station", "lat"), cfg.float("station", "lon")
+        self.me = cfg.get("station", "callsign").upper()
+        self.low, self.high = cfg.int("direwolf", "level_low"), cfg.int("direwolf", "level_high")
+        self.recent = {}      # indicativo -> [n, suma] de la ventana en curso
+        self.warned = {}      # indicativo -> instante del último aviso
+        self.started = time.time()
+
+    def packet(self, pkt, ts=None):
+        with self.lock:
+            self.acc.packet(ts or time.time(), pkt)
+
+    def ip(self, ts=None):
+        with self.lock:
+            self.acc.add(ts or time.time(), "pkt", "ip")
+
+    def level(self, call, value, ts=None, replay=False):
+        """Registra el nivel; devuelve un aviso (texto) si la media de 10 paquetes se sale de rango (uno al día)."""
+        ts = ts or time.time()
+        with self.lock:
+            self.acc.add(ts, "level", call, value)
+            r = self.recent.setdefault(call, [0, 0])
+            r[0] += 1
+            r[1] += value
+            if r[0] < 10:
+                return None
+            avg = r[1] / r[0]
+            del self.recent[call]
+            if replay or self.low <= avg <= self.high or ts - self.warned.get(call, 0) < 86400:
+                return None
+            self.warned[call] = ts
+        return "Nivel de audio %s de %s: media %d en 10 paquetes (recomendado entre %d y %d)" % (
+            "bajo" if avg < self.low else "alto", call, round(avg), self.low, self.high)
+
+    def flush(self):
+        with self.lock:
+            rows, self.acc = self.acc.rows, Accumulator()
+        if rows:
+            self.history.add_hourly(rows)
+
+    def backfill(self):
+        """Una sola vez: calcula las estadísticas de lo ya guardado antes de este arranque."""
+        acc = Accumulator()
+        n = self.history.backfill_hourly(acc, self.started)
+        return n
+
+    # --- consulta ---
+    def report(self, hours):
+        self.flush()
+        now = time.time()
+        step = 1 if hours <= 48 else 6 if hours <= 200 else 24
+        off = int(time.localtime(now).tm_gmtoff // 3600)            # tramos alineados con la hora local
+        first = int(now // 3600) - hours + 1
+        buckets = {}
+        b = (first + off) // step * step - off
+        while b <= now // 3600:
+            buckets[b] = {"ts": b * 3600, "rx": 0, "ig": 0, "tx": 0, "digi": 0, "gated": 0, "ip": 0, "air_rx": 0.0, "air_tx": 0.0}
+            b += step
+        start = min(buckets)
+        top, levels = {}, {}
+        for r in self.history.hourly(start):
+            bk = buckets.get((r["hour"] + off) // step * step - off)
+            if r["kind"] == "pkt" and bk and r["key"] in bk:
+                bk[r["key"]] += r["n"]
+            elif r["kind"] == "air" and bk:
+                bk["air_" + r["key"]] += r["total"]
+            elif r["kind"] == "src" and r["key"] != self.me:
+                top[r["key"]] = top.get(r["key"], 0) + r["n"]
+            elif r["kind"] == "level":
+                v = levels.setdefault(r["key"], [0, 0.0, r["lo"], r["hi"], 0])
+                v[0] += r["n"]
+                v[1] += r["total"]
+                v[2], v[3], v[4] = min(v[2], r["lo"]), max(v[3], r["hi"]), max(v[4], r["hour"])
+        for bk in buckets.values():
+            secs = max(60.0, min(step * 3600, now - bk["ts"]))
+            bk["air_rx"], bk["air_tx"] = round(100 * bk["air_rx"] / secs, 2), round(100 * bk["air_tx"] / secs, 2)
+        pos = self.history.last_positions(list(levels))
+        have = bool(self.lat or self.lon)
+        lv = [{"call": c, "n": v[0], "avg": round(v[1] / v[0], 1), "lo": v[2], "hi": v[3], "last": v[4] * 3600,
+               "km": round(distance_km(self.lat, self.lon, *pos[c]), 1) if have and c in pos else None}
+              for c, v in levels.items()]
+        far = None
+        if have:
+            for r in self.history.radio_positions(start * 3600):
+                km = distance_km(self.lat, self.lon, r["lat"], r["lon"])
+                if r["key"] != self.me and (far is None or km > far["km"]):
+                    far = {"call": r["key"], "km": round(km, 1)}
+        return {"now": now, "step": step, "buckets": list(buckets.values()), "low": self.low, "high": self.high,
+                "top": [{"call": c, "n": n} for c, n in sorted(top.items(), key=lambda x: -x[1])[:15]],
+                "levels": sorted(lv, key=lambda x: -x["n"])[:40], "stations": len(top), "far": far}
+
+    def level_series(self, call, hours):
+        self.flush()
+        first = int(time.time() // 3600) - hours + 1
+        return [{"ts": r["hour"] * 3600, "avg": round(r["total"] / r["n"], 1), "lo": r["lo"], "hi": r["hi"], "n": r["n"]}
+                for r in self.history.hourly(first, "level", call)]

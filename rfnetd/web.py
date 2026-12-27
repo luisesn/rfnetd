@@ -23,7 +23,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 MAX_BODY = 16384
 
 
-def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx):
+def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx, stats=None):
     password = cfg.get("web", "password")
     user = cfg.get("web", "user")
     control = bool(password)
@@ -120,6 +120,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 st["station"] = {"callsign": cfg.get("station", "callsign"),
                                  "lat": cfg.float("station", "lat"), "lon": cfg.float("station", "lon")}
                 st["control"] = control
+                dw = st["procs"].get("direwolf")
+                st["igate"] = hub.igate if dw and dw["alive"] else {"state": None, "server": None, "since": None}
                 st["radio"] = {k: v for k, v in radio.snapshot().items() if k != "channels"}
                 st["audio"] = audio.status()
                 st["now"] = time.time()
@@ -167,6 +169,11 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             if u.path == "/api/positions":
                 return self._json({"rows": history.positions(q.get("call", "")[:20], q.get("base", "")[:20],
                                                              num("before"), min(num("limit", 100), 1000))})
+            if u.path == "/api/stats":
+                hours = min(max(num("hours", 24), 1), 720)
+                if q.get("call"):
+                    return self._json({"rows": stats.level_series(q["call"][:12].upper(), hours)})
+                return self._json(stats.report(hours))
             if u.path == "/api/stations":
                 if "after" in q:     # incremental: solo lo que ha cambiado desde «after»
                     return self._json(dict(store.changes(q.get("boot", ""), num("after")), now=time.time()))
@@ -263,6 +270,10 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 r = tx.send_status(str(b.get("text", "")))
             elif act == "position":
                 r = tx.send_position(str(b.get("comment", "")))
+            elif act == "via":
+                tx.set_via(b.get("value"))
+                hub.log("Envío APRS por %s desde la web (%s)" % (tx.VIA_NAMES[tx.via], who))
+                return self._json(dict(tx.status(), result="ok"))
             elif act == "auto_ack":
                 if not isinstance(b.get("value"), bool):
                     raise ValueError("value debe ser true o false")

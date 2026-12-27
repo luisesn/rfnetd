@@ -65,6 +65,35 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([r["text"][:7] for r in self.hist.raw("direwolf")], ["[ig>tx]", "[0.3] E"])
         self.assertEqual(len(self.hub.get_raw("direwolf")[0]), 4)       # en directo se ve todo
 
+    def test_direwolf_lines_of_a_packet_share_a_row(self):
+        lines = ["Digipeater EA1D-3 audio level = 28(4/3)   [NONE]   _|||||___", "[0.3] EA1AAA>APRS,EA1D-3*:>hola", "Status Report", "hola",
+                 "[rx>ig] EA1AAA>APRS,EA1D-3*,qAR,N0CALL-5:>hola", "EA1D-3 audio level = 30(4/3)   [NONE]   _|||||___", "[0.3] EA1D-3>APRS:>otro"]
+        t = time.time()
+        for ln in lines:
+            self.hub.ingest("direwolf", ln, ts=t)
+        rows = self.hist.raw("direwolf")
+        self.assertEqual([r["text"].split("\n") for r in rows], [lines[:5], lines[5:]])
+        self.assertEqual(rows[-1]["seq"], self.hub.raw_id)      # el directo sigue justo donde acaba el histórico
+        self.assertEqual(len(self.hist.search("raw", "Status Report", "direwolf")["rows"]), 1)
+        self.assertEqual(len(self.hub.get_raw("direwolf")[0]), 7)
+
+    def test_malformed_packets_are_summarised(self):
+        for i in range(3):
+            self.hub.ingest("direwolf", "[0.3] EA1AAA>BEACON:- texto", ts=1000 + i)
+            self.hub.ingest("direwolf", 'ERROR!!!  Unknown APRS Data Type Indicator "-"', ts=1000 + i)
+        self.hub.ingest("direwolf", "Don't be surprised if it takes 100% CPU, direwolf can't keep up", ts=1010)
+        self.assertEqual([e for e in self.hist.events() if e["level"] == "error"], [])
+        self.hub.ingest("direwolf", "[0.3] EA1BBB>APRS:>hola", ts=5000)
+        self.assertIn("última hora: 3 (EA1AAA 3)", "".join(e["text"] for e in self.hist.events()))
+
+    def test_igate_state(self):
+        for ln, want in (("Now connected to IGate server euro.aprs2.net (1.2.3.4)", "conectando"),
+                         ("[ig] # logresp N0CALL-5 verified, server T2UK", "conectado"),
+                         ("Error reading from server .  Closing connection.", "caído")):
+            self.hub.ingest("direwolf", ln)
+            self.assertEqual(self.hub.igate["state"], want)
+        self.assertEqual([e["level"] for e in self.hist.events()], ["info", "info", "error"])
+
     def test_ids_continue_after_restart(self):
         self.hub.ingest("capture", "a")
         self.hist.flush()
@@ -118,7 +147,9 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((self.hub.counters["aprs_rx"], self.hub.counters["aprs_ig"], self.hub.counters["aprs_gated"]), (2, 0, 2))
         s = {x["call"]: x for x in self.store.snapshot()}["EA1CCC"]
         self.assertEqual((s["dir"], s["count"]), ("rx", 1))
-        self.assertEqual(len(self.hist.raw("direwolf")), 4)   # en el log en bruto sí queda
+        rows = self.hist.raw("direwolf")
+        self.assertEqual("\n".join(r["text"] for r in rows).count("EA1"), 8)   # en el log en bruto sí queda
+        self.assertEqual(len(rows), 2)
 
     def test_prune_by_age(self):
         old = time.time() - 40 * 86400
