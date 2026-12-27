@@ -61,16 +61,18 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 |---|---|
 | `GET /api/status` | procesos, interfaz, contadores, radio, audio |
 | `GET /api/events?after=N`, `/api/logs?src=…&after=N` | tiempo real (ids crecientes) |
-| `GET /api/history/events`, `/api/history/raw` | histórico: `before`, `until`, `q`, `limit`, `src` |
+| `GET /api/history/events`, `/api/history/raw` | histórico: `before`, `until`, `q`, `limit`, `src`. Con `q` busca por tramos: repetir con `before=next` hasta `done` |
 | `GET /api/conversations`, `/api/messages` | mensajes APRS: `conv`, `before`, `after`, `q`, `to` |
 | `GET/POST /api/tx` | transmisión APRS: `{"action":"message\|status\|position",…}` (ver sección Transmitir) |
-| `GET /api/stations` | estaciones con posición, ruta y rastro |
+| `GET /api/stations` | estaciones con posición, ruta y rastro; con `boot=…&after=N`, solo las que han cambiado |
 | `GET/POST /api/radio` | TK-780: `{"action":"channel\|monitor\|scan",…}` |
 | `GET/POST /api/direwolf` | `{"action":"start\|stop\|restart\|apply","options":{…}}` |
 | `GET /api/network`, `/api/audio`, `/stream` | interfaz, audio, MP3 en directo |
 
 ## Notas sobre APRS
 
+- `[rx>ig]` (lo que subimos a APRS-IS) es copia de algo ya oído por radio: solo suma en «subidos». `[ig>tx]` es lo que
+  llega de APRS-IS; queda en el fichero de log, pero no en la base de datos salvo `[history] igate_raw = yes`.
 - Los paquetes **de tercero** (`}`) que reenvía un IGate se atribuyen a la estación **interior**, no al IGate.
   El IGate aparece como pasarela en la ruta («recibido de Internet por el IGate X»).
 - `[0H]` de Direwolf (copia digipeada por nuestra estación) y `[0L]` (transmitido por nosotros) no

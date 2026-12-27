@@ -5,6 +5,7 @@ Seguridad: con [web] password todo exige Basic auth; sin contraseña la web es d
 X-Requested-With: rfnetd y JSON, que un sitio ajeno no puede enviar (anti-CSRF).
 """
 import base64
+import gzip
 import hmac
 import json
 import os
@@ -52,8 +53,14 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             pass
 
         def _send(self, code, body, ctype="application/json", extra=None):
+            packed = len(body) > 1000 and not ctype.startswith("image/") and "gzip" in self.headers.get("Accept-Encoding", "")
+            if packed:
+                body = gzip.compress(body, 4)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if packed:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             if "Cache-Control" not in (extra or {}):
                 self.send_header("Cache-Control", "no-store")
@@ -161,6 +168,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 return self._json({"rows": history.positions(q.get("call", "")[:20], q.get("base", "")[:20],
                                                              num("before"), min(num("limit", 100), 1000))})
             if u.path == "/api/stations":
+                if "boot" in q:     # incremental: solo lo que ha cambiado desde «after»
+                    return self._json(dict(store.changes(q["boot"], num("after")), now=time.time()))
                 return self._json({"stations": store.snapshot(), "now": time.time()})
             if u.path == "/api/radio":
                 return self._json(dict(radio.snapshot(), control=control))

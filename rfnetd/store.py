@@ -16,6 +16,9 @@ class StationStore:
         self.track_points = track_points
         self.lock = threading.Lock()
         self.stations = {}
+        self.boot = "%x" % int(time.time() * 1000)   # identifica esta serie de versiones (cambia al reiniciar o vaciar)
+        self.seq = 0
+        self.ver = {}                                # clave -> seq de su último cambio
         self.dirty = False
         self._load()
 
@@ -38,6 +41,8 @@ class StationStore:
         now = now or time.time()
         with self.lock:
             st = self.stations.setdefault(key, {"call": key, "count": 0, "track": []})
+            self.seq += 1
+            self.ver[key] = self.seq
             st["count"] += 1
             st["last_heard"] = now
             if pkt["dir"] == "rx":
@@ -73,12 +78,20 @@ class StationStore:
 
     def reset(self):
         with self.lock:
-            self.stations = {}
+            self.stations, self.ver = {}, {}
+            self.boot += "r"
             self.dirty = True
 
     def snapshot(self):
         with self.lock:
             return [dict(v) for v in self.stations.values()]
+
+    def changes(self, boot="", after=0):
+        """Estaciones cambiadas desde «after»; todas («full») si el cliente viene de otra serie."""
+        with self.lock:
+            full = boot != self.boot
+            return {"boot": self.boot, "seq": self.seq, "full": full, "max_age": self.max_age,
+                    "stations": [dict(v) for k, v in self.stations.items() if full or self.ver.get(k, 0) > after]}
 
     def save(self):
         with self.lock:

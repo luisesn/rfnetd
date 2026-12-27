@@ -89,6 +89,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
 .field { min-width: 0; } .field .help { margin: 0 0 6px 8px; }
 .bubble { margin: 3px 0; padding: 3px 6px; border: 1px solid #c8c4bc; background: #f4f2ec; max-width: min(80%, 900px); width: fit-content; }
 .bubble.mine { margin-left: auto; background: #dde6f5; } .bubble.dim { opacity: .6; }
+.bubble summary { cursor: pointer; } .bubble button { margin-top: 3px; }
 .w-s { width: 120px !important; } .w-m { width: 170px !important; } select.w-s, select.w-m { min-width: 0; }
 .back { display: none; }
 #tx-text { flex: 1; min-width: 120px; }
@@ -232,7 +233,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
           <button id="tx-status" title="Envía el texto como estado (>)">Estado</button>
           <button id="tx-pos" title="Envía tu posición fija; el texto es el comentario">Posición</button>
         </div>
-        <div class="row unit"><span id="tx-info"></span>
+        <div class="row unit"><span id="tx-count"></span><span id="tx-info"></span>
           <label id="ackbox" style="display:none" title="Responde con ack a los mensajes con número recibidos para esta estación (transmite por radio)"><input type="checkbox" id="tx-autoack"> ack automático</label></div>
       </div>
     </div>
@@ -548,9 +549,19 @@ function msgNode(m) {
     d.append(el("div", "t", m.direction === "tx" ? "enviado vía " + (path.join(",") || "directo") : "llegó por: " + routeText(m, path)));
   }
   let copies = []; try { copies = JSON.parse(m.copies || "[]"); } catch (e) {}
-  for (const c of copies) d.append(el("div", "t", "↳ " + routeText({src: m.src, gateway: c.gateway}, c.path || []) + " (" + delayText(c.dt) + ")"));
+  if (copies.length) {       // copias agrupadas por ruta y plegadas
+    const by = new Map();
+    for (const c of copies) { const k = routeText({src: m.src, gateway: c.gateway}, c.path || []); by.set(k, (by.get(k) || []).concat(delayText(c.dt))); }
+    const box = el("details", "t"); box.append(el("summary", "", copies.length + (copies.length === 1 ? " copia" : " copias") + (by.size > 1 ? " por " + by.size + " rutas" : "")));
+    for (const [k, t] of by) box.append(el("div", "", "↳ " + k + " (" + t.join(", ") + ")"));
+    d.append(box);
+  }
   const st = TX_STATUS[m.status];
   if (st) d.append(el("div", "t", st.replace("%", m.tries || 1)));
+  if (m.direction === "tx" && (m.status === "failed" || m.status === "rejected")) {
+    const b = el("button", "", "Reenviar"); b.dataset.tx = "1"; b.disabled = !txInfo || !txInfo.control || !!txInfo.blocked;
+    b.onclick = () => txCmd({action: "message", to: m.dest, text: m.text}, "Mensaje reenviado a " + m.dest + " (esperando ack)"); d.append(b);
+  }
   d.dataset.id = m.id; d.dataset.status = m.status || ""; d.dataset.tries = m.tries || ""; return d;
 }
 const msgParams = extra => qs(Object.assign({conv, q: $("msgq").value.trim(), to: $("msgme").checked ? me : ""}, extra));
@@ -633,10 +644,12 @@ async function loadTx() {
       (txInfo.pending.length ? ` · ${txInfo.pending.length} esperando ack` : "");
   $("ackbox").style.display = on ? "" : "none"; $("tx-autoack").checked = !!txInfo.auto_ack;
   [ "tx-send", "tx-status", "tx-pos" ].forEach(i => $(i).disabled = !!txInfo.blocked);
+  document.querySelectorAll("[data-tx]").forEach(b => b.disabled = !on || !!txInfo.blocked);
+  $("tx-count").style.display = on ? "" : "none";
 }
 async function txCmd(body, okmsg) {
   const btn = [$("tx-send"), $("tx-status"), $("tx-pos")]; btn.forEach(b => b.disabled = true);
-  try { await post("/api/tx", body); $("tx-info").textContent = okmsg; if (body.action === "message") $("tx-text").value = ""; await liveMsgs(); }
+  try { await post("/api/tx", body); $("tx-info").textContent = okmsg; if (body.action === "message" && body.text === $("tx-text").value) { $("tx-text").value = ""; txCount(); } await liveMsgs(); }
   catch (e) { $("tx-info").textContent = "✗ " + e.message; }
   finally { btn.forEach(b => b.disabled = false); setTimeout(() => loadTx().catch(() => {}), 4000); }
 }
@@ -652,6 +665,8 @@ $("tx-autoack").onchange = async e => {
 };
 $("tx-pos").onclick = () => txCmd({action: "position", comment: $("tx-text").value}, "Posición enviada");
 $("tx-text").addEventListener("keydown", e => { if (e.key === "Enter") $("tx-send").click(); });
+const txCount = () => { const n = $("tx-text").value.length; $("tx-count").textContent = n + "/67"; $("tx-count").style.color = n >= 60 ? "#aa0000" : ""; };
+$("tx-text").addEventListener("input", txCount); txCount();
 async function refreshPending() {
   const nodes = [...document.querySelectorAll('#msglog [data-status="pending"]')]; if (!nodes.length) return;
   const d = await getJSON("/api/messages?ids=" + nodes.map(n => n.dataset.id).join(","));
@@ -773,12 +788,19 @@ function select(call, pan) {
   document.querySelectorAll(".st").forEach(n => n.classList.toggle("sel", n.dataset.call === call));
   const s = stations[call]; if (pan && s && s.lat !== undefined) map.panTo([s.lat, s.lon]);
 }
-async function pollStations() {
-  const d = await getJSON("/api/stations");
-  stations = {}; for (const s of d.stations) stations[s.call] = s;
-  const list = d.stations.sort((a, b) => b.last_heard - a.last_heard);
+// Solo se piden los cambios; la lista y el mapa se redibujan si hay novedades o cada 15 s (para «hace …»).
+let stBoot = "", stSeq = 0, stDrawn = 0;
+async function pollStations(force) {
+  const d = await getJSON(`/api/stations?boot=${stBoot}&after=${stSeq}`);
+  if (d.full) stations = {};
+  for (const s of d.stations) stations[s.call] = s;
+  stBoot = d.boot; stSeq = d.seq;
+  if (!force && !d.full && !d.stations.length && Date.now() - stDrawn < 15000) return;
+  stDrawn = Date.now();
+  for (const c of Object.keys(stations)) if (d.now - stations[c].last_heard > d.max_age) delete stations[c];
+  const list = Object.values(stations).sort((a, b) => b.last_heard - a.last_heard);
   $("nst").textContent = "(" + list.length + ")";
-  const box = $("stlist"); box.replaceChildren();
+  const box = $("stlist"), top = box.scrollTop; box.replaceChildren();
   for (const s of list) {
     const r = el("div", "st" + (s.call === selected ? " sel" : "")); r.dataset.call = s.call;
     r.append(el("b", "", s.call), el("small", "", (isOnly(s) ? "Internet · " : "") + (s.lat !== undefined ? "" : "sin posición · ") + "hace " + ago(d.now - s.last_heard) + " · " + s.count + " pkt"));
@@ -790,12 +812,13 @@ async function pollStations() {
     m.setLatLng([s.lat, s.lon]); m.setIcon(symIcon(s, s.call === selected)); m.bindPopup(() => popupFor(stations[s.call]));
     m.setOpacity(d.now - s.last_heard > 3600 ? .5 : 1); m.setZIndexOffset(s.call === selected ? 1000 : 0);
   }
+  box.scrollTop = top;
   for (const c of Object.keys(markers)) if (!stations[c] || stations[c].lat === undefined) { markers[c].remove(); delete markers[c]; }
   drawRoutes();
 }
 $("allroutes").onchange = drawRoutes;
 try { $("showis").checked = localStorage.getItem("rfnetd.showis") === "1"; } catch (e) {}
-$("showis").onchange = () => { try { localStorage.setItem("rfnetd.showis", $("showis").checked ? "1" : "0"); } catch (e) {} pollStations(); };
+$("showis").onchange = () => { try { localStorage.setItem("rfnetd.showis", $("showis").checked ? "1" : "0"); } catch (e) {} pollStations(true); };
 map.on("zoomend", drawRoutes);
 
 // ---- pestaña SSID: estaciones agrupadas por indicativo base, con histórico de posiciones y mensajes ----
@@ -914,6 +937,7 @@ async function pollSsidDetail() {   // refresco del detalle si el usuario no ha 
 
 // ---- bucle ----
 async function tick() {
+  if (document.hidden) return pollMine().catch(() => {});      // oculta: solo el aviso de mensajes
   const jobs = [pollStatus(), pollStations(), pollMine()];
   if (tab === "events") jobs.push(evFeed.live());
   if (tab === "logs") jobs.push(rawFeed.live());
@@ -924,7 +948,14 @@ async function tick() {
   if (tab === "net") jobs.push(pollNet());
   await Promise.allSettled(jobs);
 }
-(async function loop() { await tick(); setTimeout(loop, 2000); })();
+let loopTimer = null, ticking = false;
+async function loop() {
+  clearTimeout(loopTimer); if (ticking) return;
+  ticking = true; try { await tick(); } finally { ticking = false; }
+  loopTimer = setTimeout(loop, document.hidden ? 15000 : 2000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loop(); });
+loop();
 </script>
 <div id="toast"></div>
 </body>

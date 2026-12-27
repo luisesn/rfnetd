@@ -36,6 +36,20 @@ class StoreOriginTests(unittest.TestCase):
             st.update(ig, 10000 + 7200)
             self.assertEqual(st.snapshot()[0]["dir"], "ig")
 
+    def test_changes_are_incremental(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = StationStore(os.path.join(d, "s.json"))
+            a, b = (pkt("[0.3] %s>APRS:!4000.00N/00300.00W>x" % c) for c in ("EA1AAA", "EA1BBB"))
+            st.update(a)
+            first = st.changes()
+            self.assertTrue(first["full"])
+            self.assertEqual(st.changes(first["boot"], first["seq"])["stations"], [])
+            st.update(b)
+            d2 = st.changes(first["boot"], first["seq"])
+            self.assertEqual((d2["full"], [s["call"] for s in d2["stations"]]), (False, ["EA1BBB"]))
+            st.reset()
+            self.assertTrue(st.changes(d2["boot"], d2["seq"])["full"])
+
 
 if __name__ == "__main__":
     unittest.main()
