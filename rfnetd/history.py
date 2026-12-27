@@ -28,6 +28,8 @@ CREATE INDEX IF NOT EXISTS pos_base ON positions(base, id);
 CREATE INDEX IF NOT EXISTS pos_key_ts ON positions(key, ts);
 CREATE TABLE IF NOT EXISTS hourly(hour INTEGER, kind TEXT, key TEXT, n INTEGER, total REAL, lo REAL, hi REAL,
   PRIMARY KEY(hour, kind, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS records(key TEXT, direct INTEGER, km REAL, ts REAL, lat REAL, lon REAL, path TEXT, comment TEXT, sym TEXT,
+  PRIMARY KEY(key, direct)) WITHOUT ROWID;
 """
 INTERNET_RE = re.compile(r"^(TCPIP|TCPXX|qA)", re.I)      # elementos de ruta que solo aparecen en paquetes de APRS-IS
 BULLETIN_RE = re.compile(r"^(BLN|NWS|SKY|CWA|BOM|ANN)", re.I)
@@ -236,6 +238,29 @@ class History:
                " ORDER BY ts %s LIMIT 1")
         a, b = self._read((sql % ("<", "DESC"), (key, ts, lat, lon)), (sql % (">", "ASC"), (key, ts, lat, lon)))
         return a + b
+
+    def heard_direct(self, key, since):
+        return bool(self._read(("SELECT 1 FROM positions WHERE key = ? AND ts >= ? AND instr(path, '*') = 0 AND %s LIMIT 1" % self.RF_SQL, (key, since)))[0])
+
+    def level_hours(self, since_hour):
+        return self._read(("SELECT hour, key, n FROM hourly WHERE hour >= ? AND kind = 'level'", (since_hour,)))[0]
+
+    # --- récords: la mejor distancia de cada estación, para siempre ---
+    def update_records(self, rows, direct):
+        with self.lock:
+            self.db.executemany(
+                "INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(key, direct) DO UPDATE SET km = excluded.km, ts = excluded.ts, "
+                "lat = excluded.lat, lon = excluded.lon, path = excluded.path, comment = excluded.comment, sym = excluded.sym "
+                "WHERE excluded.km > records.km",
+                [(r["key"], int(direct), r["km"], r["ts"], r["lat"], r["lon"], r["path"], r["comment"], r["sym"]) for r in rows])
+            self.db.commit()
+
+    def records(self, direct):
+        return self._read(("SELECT key, km, ts, lat, lon, path, comment, sym FROM records WHERE direct = ? ORDER BY km DESC", (int(direct),)))[0]
+
+    def recent_peers(self, limit=12):
+        return [r["dest"] for r in self._read(("SELECT dest, MAX(ts) t FROM messages WHERE direction = 'tx' AND kind = 'msg' "
+                                               "GROUP BY dest ORDER BY t DESC LIMIT ?", (limit,)))[0]]
 
     def mark_objects(self, parse_line):
         """Una sola vez: marca como objetos las posiciones antiguas cuyo nombre anunció otra estación (según el log guardado)."""

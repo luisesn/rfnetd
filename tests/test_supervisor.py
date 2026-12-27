@@ -88,6 +88,30 @@ class Il2pArgvTests(unittest.TestCase):
         self.assertEqual(hub.log.call_args[0][1] if len(hub.log.call_args[0]) > 1 else hub.log.call_args[1].get("level"), "error")
 
 
+class CardTests(unittest.TestCase):
+    def test_card_busy_only_for_foreign_programs(self):
+        import os
+        import tempfile
+        d = tempfile.mkdtemp()
+
+        def put(path, text):
+            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+            with open(os.path.join(d, path), "w") as f:
+                f.write(text)
+        put("self/cgroup", "0::/system.slice/rfnetd.service\n")
+        put("77/cgroup", "0::/user.slice\n"); put("77/comm", "pulseaudio\n")
+        put("88/cgroup", "0::/system.slice/rfnetd.service\n"); put("88/comm", "gst-launch-1.0\n")
+        st = "asound/card1/pcm0c/sub0/status"
+        put(st, "closed\n"); self.assertIsNone(supervisor.card_busy("1", d))
+        put(st, "state: RUNNING\nowner_pid   : 77\n"); self.assertEqual(supervisor.card_busy("1", d), "pulseaudio")
+        self.assertIsNone(supervisor.card_busy("0", d))
+        put(st, "state: RUNNING\nowner_pid   : 88\n"); self.assertIsNone(supervisor.card_busy("1", d))
+
+    def test_card_number(self):
+        self.assertEqual(supervisor.CARD_RE.search("ACHANNELS 1\nADEVICE rf_cap plughw:1,0\n")[1], "1")
+        self.assertIsNone(supervisor.CARD_RE.search("ADEVICE stdin null"))
+
+
 class RxWatchTests(unittest.TestCase):
     def _sup(self, mins, last_rx):
         from rfnetd.config import Config

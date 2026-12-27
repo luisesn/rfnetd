@@ -9,12 +9,18 @@ audio en directo, histórico completo y una web con estilo *WinBox legacy*.
   uno esté listo y reinicia el conjunto si algo muere. Direwolf + red se pueden **activar/desactivar**
   desde la web.
 - **Mapa** OpenStreetMap con estaciones APRS, su ruta (origen → digipeaters/IGate → esta estación) y rastro.
-  «Histórico solo radio» muestra las estaciones más lejanas oídas por RF (24 h, 7 o 30 días; todas o solo directas),
-  sin objetos, posiciones imposibles ni lo que un IGate trae de Internet.
+  «Histórico solo radio» muestra las estaciones más lejanas oídas por RF (24 h, 7 o 30 días, o los récords de siempre;
+  todas o solo directas),
+  sin objetos, posiciones imposibles ni lo que un IGate trae de Internet. «Cobertura directa» pinta las zonas
+  que se oyen en directo o solo por un digipeater, y el alcance por rumbo. Las listas y los rastros se exportan a CSV y GPX.
 - **SSID**: estaciones agrupadas por indicativo base (EA1ABC → -1, -7, -9…), con filtro por texto, SSID y
   tiempo, y el histórico de posiciones y mensajes de cada una (o de todos sus SSID), con rastro en el mapa.
 - **Mensajes** APRS con conversaciones y boletines (histórico completo, carga dinámica).
 - **Estadísticas**: paquetes, ocupación estimada del canal, estaciones más oídas, distancias y nivel de audio por estación.
+- **Avisos** por Telegram (con asistente para crear el bot) y como notificación del navegador en segundo plano: mensajes
+  para esta estación, aperturas y récords, y digipeaters que dejan de oírse.
+- **Aplicación**: se puede instalar en el móvil o el ordenador; Leaflet va incluido, solo el fondo del mapa usa Internet.
+- **Copia de seguridad** semanal de la base de datos y la configuración (`[backup]`).
 - **Radio**: canal, frecuencia, señal, squelch y scan del TK-780.
 - **Direwolf**: opciones habituales (módem, tiempos, baliza, digipeater, IGate…) sin tocar tu `direwolf.conf`.
 - **Audio** de la radio en el navegador, a la vez que Direwolf (ALSA `dsnoop`).
@@ -72,6 +78,8 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 | `GET/POST /api/direwolf` | `{"action":"start\|stop\|restart\|apply","options":{…}}` |
 | `GET /api/stats` | estadísticas: `hours` (máx. 720); con `call=…`, nivel de audio por hora de esa estación |
 | `GET /api/far?hours=&direct=1` | estaciones más lejanas oídas por radio |
+| `GET /api/coverage?hours=` | zonas oídas en directo o solo por digipeater, y alcance por rumbo |
+| `GET/POST /api/notify`, `/api/book`, `POST /api/backup` | avisos, agenda y copia de seguridad |
 | `GET /api/network`, `/api/audio`, `/stream` | interfaz, audio, MP3 en directo |
 
 ## Notas sobre APRS
@@ -84,6 +92,24 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
   El IGate aparece como pasarela en la ruta («recibido de Internet por el IGate X»).
 - `[0H]` de Direwolf (copia digipeada por nuestra estación) y `[0L]` (transmitido por nosotros) no
   actualizan el mapa; las definiciones de telemetría (`PARM.`, `UNIT.`, `EQNS.`, `BITS.`) no son mensajes.
+
+## Avisos
+
+Se configuran en la pestaña **Avisos**. Los secretos (token de Telegram y clave de los avisos del navegador) se guardan en
+`notify.json`, legible solo por root, y no salen por la web.
+
+- **Telegram**: el asistente guía por BotFather, comprueba el token y vincula la conversación con un código de un solo uso.
+- **Navegador**: necesita entrar por **HTTPS** con un certificado válido y el paquete `python3-cryptography`. La Pi solo
+  hace conexiones salientes al servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft) y el contenido va
+  cifrado de extremo a extremo. En iPhone hay que instalar antes la página en la pantalla de inicio.
+- `[notify] dx_km`: distancia para avisar de una estación oída directamente. Los digipeaters vigilados y su plazo se
+  calculan con lo oído en los últimos 7 días.
+
+## Copias de seguridad
+
+Cada `[backup] days` (7) días se guarda un `.tar.gz` comprobado en `[backup] dir` (por omisión `<data>/backups`) y se conservan
+los `keep` (4) últimos. Contiene contraseñas. Restaurar: parar el servicio, extraer `history.db` y los `.json` en `/var/lib/rfnetd`
+(borrando `history.db-wal` y `history.db-shm`) y `rfnetd.conf` en `/etc/rfnetd`, y arrancar.
 
 ## Pruebas
 

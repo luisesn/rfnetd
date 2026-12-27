@@ -36,6 +36,17 @@ class StationsApiTests(unittest.TestCase):
                 body = gzip.decompress(body)
             return r.headers.get("Content-Encoding"), json.loads(body)
 
+    def test_static_files_and_book(self):
+        import urllib.error
+        base = "http://127.0.0.1:%d/" % self.srv.server_address[1]
+        for f, t in (("sw.js", "text/javascript"), ("manifest.webmanifest", "application/manifest+json"), ("icon-192.png", "image/png"),
+                     ("extra.js", "text/javascript"), ("leaflet/leaflet.min.css", "text/css"), ("leaflet/images/layers.png", "image/png")):
+            with urllib.request.urlopen(base + f, timeout=5) as r:
+                self.assertTrue(r.headers["Content-Type"].startswith(t), f)
+        for f in ("leaflet/../web.py", "leaflet/images/../../../web.py", "web.py", "icon-x.png"):
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(base + f, timeout=5)
+
     def test_first_request_is_full_and_next_only_changes(self):
         for i in range(20):
             self.store.update(aprs.parse_line("[0.3] EA1AAA-%d>APRS:!4000.00N/00300.00W>x" % i))

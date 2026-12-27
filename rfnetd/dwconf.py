@@ -297,7 +297,7 @@ class Controls:
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
-        self.data = {"chain_on": True, "dw_opts": {}}
+        self.data = {"chain_on": True, "dw_opts": {}, "contacts": [], "templates": ["Prueba, confirma si recibes", "QRV", "73"]}
         try:
             with open(path) as f:
                 self.data.update(json.load(f))

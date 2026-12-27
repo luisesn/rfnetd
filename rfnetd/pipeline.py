@@ -38,6 +38,7 @@ class Hub:
         self.block, self.block_lock = None, threading.Lock()    # líneas de Direwolf del mismo paquete: una sola fila
         history.before_read = self.flush_block
         self.tx = None   # Transmitter, se asigna desde __main__
+        self.watch = self.notifier = None   # Watcher y Notifier, igual
         self.counters = {"aprs_rx": 0, "aprs_ig": 0, "aprs_tx": 0, "aprs_gated": 0, "ip_packets": 0, "last_aprs": None, "last_rf_rx": None}
         self.igate_raw = cfg.bool("history", "igate_raw")
         self.to_me = "::%-9s:" % cfg.get("station", "callsign").upper()
@@ -165,6 +166,8 @@ class Hub:
             warn = self.stats.level(lv[0], lv[1], ts, replay) if self.stats else None
             if warn:
                 self.event("direwolf", "warn", warn, ts)
+            if self.watch and not replay:
+                self.watch.heard(lv[0], now)
             return
         if self._igate(text, now, replay):
             return
@@ -190,12 +193,15 @@ class Hub:
             if pkt["dir"] not in ("tx", "digi"):
                 self.store.update(pkt, ts)
                 if "lat" in pkt:
+                    if self.watch and not replay:
+                        self.watch.on_packet(pkt, now)
                     self.history.add_position(ts or time.time(), pkt.get("name") or pkt["src"], pkt)
-            if pkt.get("type") == "message" and pkt["dir"] != "digi":
-                self.history.add_message(ts or time.time(), pkt)
+            new = pkt.get("type") == "message" and pkt["dir"] != "digi" and self.history.add_message(ts or time.time(), pkt)
             # El flujo de APRS-IS (decenas por hora) no va a Eventos; sí los mensajes para esta estación.
             # Sigue en el log de Direwolf, en el mapa y en el histórico de mensajes.
             mine = pkt.get("type") == "message" and (pkt.get("to") or "").upper() == self.cfg.get("station", "callsign").upper()
+            if mine and new and self.notifier and not replay and pkt["dir"] != "tx" and pkt["text"][:3].lower() not in ("ack", "rej"):
+                self.notifier.notify("msg", "✉️ Mensaje de " + pkt["src"], pkt["text"], "msgs", "msg-%s" % new)
             if pkt["dir"] != "ig" or mine:
                 self.event("direwolf", "packet", humanize.aprs_packet(pkt), ts, call=pkt["src"])
             if self.tx and not replay:

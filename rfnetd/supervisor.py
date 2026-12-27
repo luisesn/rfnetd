@@ -1,4 +1,5 @@
 """Arranca y vigila direwolf -> tncattach -> post_up -> captura."""
+import glob
 import json
 import os
 import pty
@@ -77,6 +78,26 @@ class Proc:
                 pass
 
 
+CARD_RE = re.compile(r"^\s*ADEVICE\d*\s.*?hw:(\d+)", re.M)
+
+
+def card_busy(card, proc="/proc"):
+    """Programa ajeno que tiene abierta la tarjeta de sonido, o None. PulseAudio la ocupa unos segundos al iniciar sesión."""
+    def rd(path):
+        try:
+            with open(path) as f:
+                return f.read()
+        except OSError:
+            return ""
+    for st in glob.glob("%s/asound/card%s/pcm*/sub*/status" % (proc, card)):
+        m = re.search(r"owner_pid\s*:\s*(\d+)", rd(st))
+        name = rd("%s/%s/comm" % (proc, m[1])).strip() if m else ""
+        # lo que ha lanzado este servicio (p. ej. la escucha web) comparte la captura y no molesta
+        if name and rd("%s/%s/cgroup" % (proc, m[1])) != rd("%s/self/cgroup" % proc):
+            return name
+    return None
+
+
 PTT_RE = re.compile(r"^\s*PTT\s+(/dev/\S+)", re.M)
 TTY_FD_RE = re.compile(r"^/dev/(tty(USB|ACM|S|AMA)|serial/)")
 
@@ -144,6 +165,7 @@ class Supervisor(threading.Thread):
         self.state = "parado"
         self.cycles = 0
         self.ptt_dev = None
+        self.audio_card = None
         self.ptt = None
         self.ptt_fix_at = 0.0
         self.rx_silence = None
@@ -221,6 +243,8 @@ class Supervisor(threading.Thread):
         out = dwconf.generate(text, dwconf.validate(opts), self.cfg.get("direwolf", "audio_in") or None)
         m = PTT_RE.search(re.sub(r"(?m)^\s*#.*$", "", out))
         self.ptt_dev = m[1] if m else None
+        m = CARD_RE.search(re.sub(r"(?m)^\s*#.*$", "", out))
+        self.audio_card = m[1] if m else None
         path = os.path.join(self.cfg.get("data", "dir"), "direwolf.conf")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
         with os.fdopen(fd, "w") as f:
@@ -231,6 +255,20 @@ class Supervisor(threading.Thread):
             pw = pwd.getpwnam(user)
             os.chown(path, 0, pw.pw_gid)
         return path
+
+    def _wait_card(self, timeout=15):
+        """Espera a que otro programa suelte la tarjeta de sonido; si no la suelta, se intenta igualmente."""
+        who = card_busy(self.audio_card) if self.audio_card else None
+        if not who:
+            return
+        self.hub.log("La tarjeta de sonido la está usando %s: se espera a que la suelte" % who)
+        end = time.time() + timeout
+        while time.time() < end and not self.stop_evt.wait(0.5):
+            if self.kick.is_set():
+                raise Restart()
+            if not card_busy(self.audio_card):
+                return
+        self.hub.log("La tarjeta de sonido sigue ocupada por %s" % who, "warn")
 
     def _start(self, name, section, user=None, argv=None):
         p = Proc(name, argv or self.cfg.argv(section), self.hub.line, user)
@@ -272,7 +310,11 @@ class Supervisor(threading.Thread):
         self.ptt, self.hub.ptt_problem = None, None
         self.rx_silence = None
         if cfg.bool("direwolf", "enabled"):
-            self._start("direwolf", "direwolf", cfg.get("direwolf", "user") or None, self._dw_argv())
+            argv = self._dw_argv()
+            self._wait_card()
+            if self.stop_evt.is_set():
+                return
+            self._start("direwolf", "direwolf", cfg.get("direwolf", "user") or None, argv)
             if not self._wait("el puerto KISS", self._port_open, cfg.int("direwolf", "ready_timeout")):
                 raise RuntimeError("Direwolf no abrió el puerto KISS a tiempo")
             self.hub.log("Direwolf listo (KISS %s:%s)" % (cfg.get("direwolf", "kiss_host"),

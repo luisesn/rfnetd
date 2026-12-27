@@ -119,6 +119,19 @@ internet_days = 7
 # Guardar en una sola fila todas las líneas que Direwolf escribe por paquete
 group_direwolf = yes
 
+[notify]
+# Avisa cuando se oye DIRECTAMENTE (sin digipeaters) una estación a esta distancia o más, en km (0 = no avisar)
+dx_km = 200
+# Dirección de contacto que se envía a los servicios de avisos de los navegadores (lo exige el estándar)
+contact = mailto:admin@example.com
+
+[backup]
+# Copia de la base de datos, la configuración y los ajustes. dir vacío = <data>/backups; mejor en otro disco
+enabled = yes
+days = 7
+keep = 4
+dir =
+
 [data]
 dir = /var/lib/rfnetd
 max_age_hours = 48

@@ -1,0 +1,260 @@
+import json
+import os
+import tarfile
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from rfnetd import notify, webpush
+from rfnetd.backup import Backup
+from rfnetd.config import Config
+from rfnetd.history import History
+from rfnetd.pipeline import Hub
+from rfnetd.stats import Stats
+from rfnetd.store import StationStore
+from rfnetd.watch import Watcher, silence_limit
+
+TOKEN = "123456789:" + "A" * 35
+
+
+def wait(cond, secs=5):
+    end = time.time() + secs
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.sent, self.updates, self.fail = [], [], 0
+
+    def call(self, token, method, timeout=15, **p):
+        if method == "getMe":
+            if token != TOKEN:
+                raise notify.Permanent("Telegram no reconoce el token")
+            return {"username": "mi_bot"}
+        if method == "getUpdates":
+            return [u for u in self.updates if u["update_id"] >= p.get("offset", 0)]
+        if self.fail:
+            self.fail -= 1
+            raise OSError("sin conexión con Telegram")
+        self.sent.append((p["chat_id"], p["text"]))
+
+
+class NotifierTests(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "notify.json")
+        self.hub = mock.Mock()
+        self.n = notify.Notifier(self.path, self.hub)
+        self.n.tg = self.tg = FakeTelegram()
+        self.addCleanup(self.n.shutdown)
+
+    def link(self):
+        self.n.command({"action": "token", "token": TOKEN})
+        code = self.n.status()["telegram"]["code"]
+        self.tg.updates = [{"update_id": 5, "message": {"text": "/start intruso", "chat": {"id": 666}}},
+                           {"update_id": 6, "message": {"text": "/start " + code, "chat": {"id": 42, "first_name": "Ana"}}}]
+        self.assertTrue(wait(lambda: self.tg.sent))
+
+    def test_wizard(self):
+        with self.assertRaises(notify.NotifyError):
+            self.n.command({"action": "token", "token": "hola"})
+        with self.assertRaises(notify.NotifyError):
+            self.n.command({"action": "token", "token": "987654321:" + "B" * 35})
+        self.link()
+        st = self.n.status()
+        self.assertEqual((st["telegram"]["linked"], st["telegram"]["name"], self.tg.sent[0][0]), (True, "Ana", 42))    # no el intruso
+        self.assertNotIn(TOKEN, json.dumps(st))                    # el token no sale nunca por la web
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertTrue(notify.Notifier(self.path, self.hub).status()["telegram"]["linked"])
+        self.assertFalse(self.n.command({"action": "forget"})["telegram"]["linked"])
+
+    def test_kinds_and_retry(self):
+        self.link()
+        self.n.command({"action": "kinds", "kinds": {"dx": False}})
+        self.tg.sent.clear()
+        self.tg.fail = 1
+        with mock.patch.object(notify, "RETRY", (0.05,)):
+            self.n.notify("dx", "no", "desactivado")
+            self.n.notify("msg", "Mensaje de EA1AAA", "hola")
+            self.assertTrue(wait(lambda: self.tg.sent))
+        self.assertEqual(self.tg.sent, [(42, "Mensaje de EA1AAA\nhola")])
+
+    def test_token_not_in_errors(self):
+        import urllib.error
+        tg = notify.Telegram()
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError(OSError("x"))):
+            with self.assertRaises(OSError) as e:
+                tg.call(TOKEN, "getMe")
+        self.assertNotIn("AAAA", str(e.exception))
+
+    @unittest.skipUnless(webpush.AVAILABLE, "sin python3-cryptography")
+    def test_push_subscription_lifecycle(self):
+        ua = webpush.new_key()
+        sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrstuvwxyz0123",
+               "keys": {"p256dh": webpush.b64(webpush.raw_public(ua)), "auth": webpush.b64(b"a" * 16)}}
+        with mock.patch.object(webpush, "send") as send:
+            st = self.n.command({"action": "subscribe", "sub": sub, "name": "Chrome en Android<b>"})
+            self.assertEqual(st["subs"][0]["name"], "Chrome en Androidb")
+            self.assertTrue(wait(lambda: send.called))
+            self.n.command({"action": "subscribe", "sub": sub})            # repetir no duplica ni avisa otra vez
+            self.assertEqual((len(self.n.status()["subs"]), send.call_count), (1, 1))
+            send.side_effect = webpush.Gone()
+            self.n.notify("msg", "t", "x")
+            self.assertTrue(wait(lambda: not self.n.status()["subs"]))     # el navegador se dio de baja
+        for bad in ("http://fcm.googleapis.com/x", "https://192.168.1.1/x", "https://fcm.googleapis.com.evil.com/x"):
+            with self.assertRaises(ValueError):
+                self.n.command({"action": "subscribe", "sub": dict(sub, endpoint=bad)})
+
+
+@unittest.skipUnless(webpush.AVAILABLE, "sin python3-cryptography")
+class WebPushTests(unittest.TestCase):
+    def test_rfc8291_example(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        key = lambda s: ec.derive_private_key(int.from_bytes(webpush.unb64(s), "big"), ec.SECP256R1())
+        ua, server = key("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"), key("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw")
+        body = webpush.encrypt(b"When I grow up, I want to be a watermelon", webpush.b64(webpush.raw_public(ua)), "BTBZMqHH6r4Tts7J_aSIgg",
+                               server, webpush.unb64("DGv6ra1nlYgDCS1FRnbzlw"))
+        self.assertEqual(webpush.b64(body), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8"
+                         "wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+
+    def test_vapid_signature(self):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        key = webpush.key_from_pem(webpush.key_to_pem(webpush.new_key()))
+        h = webpush.vapid_header("https://web.push.apple.com/abc", key, "mailto:a@b.c", 1000)
+        tok = h.split("t=")[1].split(",")[0]
+        head, claims, sig = tok.split(".")
+        self.assertEqual(json.loads(webpush.unb64(claims)), {"aud": "https://web.push.apple.com", "exp": 44200, "sub": "mailto:a@b.c"})
+        raw = webpush.unb64(sig)
+        key.public_key().verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+                                (head + "." + claims).encode(), ec.ECDSA(hashes.SHA256()))
+
+
+class StationCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = Config()
+        for sec, key, v in (("logs", "dir", os.path.join(self.tmp, "logs")), ("station", "callsign", "N0CALL-5"), ("data", "dir", self.tmp),
+                            ("station", "lat", "40"), ("station", "lon", "-3")):
+            self.cfg.cp.set(sec, key, v)
+        self.hist = History(os.path.join(self.tmp, "history.db"), me="N0CALL-5")
+        self.hub = Hub(self.cfg, StationStore(os.path.join(self.tmp, "s.json")), self.hist)
+        self.stats = self.hub.stats = Stats(self.cfg, self.hist)
+        self.hub.notifier = self.note = mock.Mock()
+        self.w = self.hub.watch = Watcher(self.cfg, self.hub, self.hist, self.stats, self.note)
+        self.w.sup = mock.Mock(state="activo")
+
+    def told(self):
+        r = [c[0][1] for c in self.note.notify.call_args_list]
+        self.note.notify.reset_mock()
+        return r
+
+
+class WatcherTests(StationCase):
+    def test_openings_and_records(self):
+        t = time.time() - 5000
+        self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS,WIDE1-1:!4300.00N/00300.00W>x", ts=t)        # 334 km, antes de empezar a vigilar
+        self.w.refresh_records()
+        self.assertEqual({k: round(v) for k, v in self.w.best.items()}, {True: 334, False: 334})
+        rx = lambda ln, dt: self.hub.ingest("direwolf", ln, ts=t + dt)
+        rx("[0.3] EA1AAA>APRS,WIDE1-1:!4300.00N/00300.00W>ya oída hoy", 700)
+        rx("[0.3] EA1BBB>APRS,EA1D-3*:!4230.00N/00300.00W>lejos, pero por digi", 701)
+        rx("[0.3] EA1CCC>APRS:!4100.00N/00300.00W>cerca", 702)
+        rx("[0.3] EA1D-3>APRS:;ED1OBJ   *111111z4230.00N/00300.00Wrobjeto", 703)
+        rx("[ig>tx] EA1NET>APRS,TCPIP*:!4230.00N/00300.00W>Internet", 704)
+        self.assertEqual(self.told(), [])
+        rx("[0.3] EA1EEE>APRS:!4230.00N/00300.00W>apertura", 710)
+        rx("[0.3] EA1EEE>APRS:!4231.00N/00300.00W>otra vez", 1500)
+        self.assertEqual(self.told(), ["📡 Posible apertura"])
+        rx("[0.3] EA1FFF>APRS:!4400.00N/00300.00W>récord", 1600)
+        self.assertEqual(self.told(), ["🏆 Récord de distancia directa"])
+        rx("[0.3] EA1CCC>APRS:!4900.00N/00300.00W>salto de GPS", 1610)
+        self.assertEqual(self.told(), [])
+        self.w.refresh_records()
+        self.assertEqual([r["key"] for r in self.hist.records(True)][:2], ["EA1FFF", "EA1AAA"])
+        self.hist.db.execute("DELETE FROM positions")
+        self.assertEqual(self.stats.far_report(0)["rows"][0]["call"], "EA1FFF")                     # sobreviven al histórico
+
+    def test_silence_limit(self):
+        self.assertEqual(silence_limit([100] * 60), 30)
+        self.assertEqual(silence_limit([10] * 60), 60)
+        self.assertIsNone(silence_limit([0] * 20 + [50] * 40))      # no es regular
+        self.assertIsNone(silence_limit([100] * 10))                # pocos datos
+
+    def test_digipeater_lost_and_back(self):
+        now = time.time()
+        h = int(now // 3600)
+        self.hist.add_hourly({(h - i, "level", c): [60, 1800, 20, 40] for i in range(1, 100) for c in ("EA1D-3", "EA1E-3")})
+        self.w.refresh_limits(now)
+        self.assertEqual(self.w.limits, {"EA1D-3": 30, "EA1E-3": 30})
+        self.w.check_digis(now)
+        for m in range(1, 41):
+            self.w.heard("EA1E-3", now + m * 60)
+            self.w.check_digis(now + m * 60)
+        self.assertEqual(self.told(), ["⚠️ EA1D-3 ha dejado de oírse"])                 # una sola vez
+        self.w.heard("EA1D-3", now + 2500)
+        self.w.check_digis(now + 2510)
+        self.assertEqual(self.told(), ["✅ EA1D-3 vuelve a oírse"])
+        self.w.check_digis(now + 9000)                                                   # todas a la vez: el problema está aquí
+        self.assertEqual(self.told(), ["⚠️ No se oye ninguna estación"])
+
+    def test_no_alarm_when_not_listening(self):
+        now = time.time()
+        self.w.limits = {"EA1D-3": 30}
+        self.w.sup.state = "desactivado"
+        self.w.check_digis(now)
+        self.w.sup.state = "activo"
+        self.w.check_digis(now + 7200)
+        self.assertEqual(self.told(), [])                                                # el plazo cuenta desde que se escucha
+
+    def test_own_message_notifies_once(self):
+        for ln in ("[0.3] EA1AAA>APRS,EA1D-3*::N0CALL-5 :hola{1", "[0.3] EA1AAA>APRS,EA1E-3*::N0CALL-5 :hola{1", "[0.3] EA1AAA>APRS::N0CALL-5 :ack12", "[0.3] EA1AAA>APRS::EA1ZZZ   :ajeno{2"):
+            self.hub.ingest("direwolf", ln)
+        self.assertEqual([c[0][:3] for c in self.note.notify.call_args_list], [("msg", "✉️ Mensaje de EA1AAA", "hola")])
+
+
+class CoverageTests(StationCase):
+    def test_cells_and_sectors(self):
+        for ln in ("[0.3] EA1AAA>APRS:!4030.00N/00300.00W>norte directa", "[0.3] EA1AAA>APRS,EA1D-3*:!4030.00N/00300.00W>y por digi",
+                   "[0.3] EA1BBB>APRS,EA1D-3*:!4000.00N/00230.00W>este solo por digi", "[0.3] EA1CCC>APRS,EA1D-3*:!4300.00N/00300.00W>demasiado lejos",
+                   "[0.3] EA1GLB>APRS:!4100.00N/00300.00WOglobo", "[0.3] EA1AVI>APRS:!4100.00N/00300.00W>/A=035000"):
+            self.hub.ingest("direwolf", ln)
+        d = self.stats.coverage(24)
+        self.assertEqual(sorted((c["calls"], bool(c["direct"])) for c in d["cells"]), [(["EA1AAA"], True), (["EA1BBB"], False)])
+        n = max(d["sectors"], key=lambda s: s["km"])
+        self.assertEqual((n["call"], n["direct"], sum(s["via"] for s in d["sectors"])), ("EA1AAA", 1, 1))
+        self.assertIn(d["sectors"].index(n), (0, 35))
+
+
+class BackupTests(StationCase):
+    def test_backup_rotation_and_content(self):
+        conf = os.path.join(self.tmp, "x.conf")
+        open(conf, "w").write("[station]\n")
+        self.hist.add_raw(1, time.time(), "direwolf", "hola")
+        self.hist.flush()
+        b = Backup(self.cfg, self.hub, conf)
+        self.assertTrue(b.due())
+        os.makedirs(b.dir)
+        for i in range(5):
+            p = os.path.join(b.dir, "rfnetd-2020-01-0%d-0000.tar.gz" % (i + 1))
+            open(p, "w").close()
+            os.utime(p, (1, 1))
+        out = b.run()
+        self.assertFalse(b.due())
+        self.assertEqual((len(b.list()), b.list()[0], os.stat(out).st_mode & 0o777), (4, out, 0o600))
+        with tarfile.open(out) as t:
+            self.assertEqual(sorted(t.getnames())[-2:], ["history.db", "rfnetd.conf"])
+        self.assertEqual([n for n in os.listdir(b.dir) if n.startswith(".tmp")], [])
+        b.data = "/no/existe"
+        with self.assertRaises(OSError):
+            b.run()
+        self.assertTrue(b.status()["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,13 +17,17 @@ from urllib.parse import parse_qs, urlparse
 
 from . import dwconf
 from .ssids import build_groups
-from .tx import TxError
+from .tx import TxError, clean_text, parse_call
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 MAX_BODY = 16384
+TYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "png": "image/png", "webmanifest": "application/manifest+json"}
+FILES_RE = re.compile(r"/(leaflet/(?:images/)?[a-z0-9.-]+\.(?:js|css|png)|extra\.js|sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
+# El navegador pide estos ficheros por su cuenta, a veces sin credenciales, para instalar la aplicación: no contienen datos
+OPEN_RE = re.compile(r"/(sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
 
 
-def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx, stats=None):
+def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx, stats=None, notifier=None, watch=None, backup=None):
     password = cfg.get("web", "password")
     user = cfg.get("web", "user")
     control = bool(password)
@@ -45,6 +49,9 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             vals[k] = v
         out.update(managed=True, values=vals, schema=dwconf.schema(avail), saved=sorted(saved))
         return out
+
+    def book():
+        return {"contacts": controls.get("contacts"), "templates": controls.get("templates"), "recent": history.recent_peers()}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "rfnetd"
@@ -95,9 +102,9 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
 
         # ---------- GET ----------
         def do_GET(self):
-            if not self._authed():
-                return
             u = urlparse(self.path)
+            if not OPEN_RE.fullmatch(u.path) and not self._authed():
+                return
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
 
             def num(key, default=0):
@@ -113,6 +120,17 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             if m:   # hojas de iconos APRS (aprs.fi, ver static/symbols/COPYRIGHT.md)
                 with open(os.path.join(STATIC, "symbols", m[1]), "rb") as f:
                     return self._send(200, f.read(), "image/png", {"Cache-Control": "max-age=86400"})
+            m = FILES_RE.fullmatch(u.path)
+            if m and os.path.isfile(os.path.join(STATIC, m[1])):
+                with open(os.path.join(STATIC, m[1]), "rb") as f:
+                    return self._send(200, f.read(), TYPES[m[1].rsplit(".", 1)[1]],
+                                      {"Cache-Control": "max-age=604800" if m[1].startswith("leaflet/") else "no-cache"})
+            if u.path == "/api/notify":
+                return self._json(dict(notifier.status(), watch=watch.status(), backup=backup.status(), control=control, now=time.time()))
+            if u.path == "/api/book":
+                return self._json(book())
+            if u.path == "/api/coverage":
+                return self._json(stats.coverage(min(max(num("hours", 720), 1), 8760)))
             if u.path == "/api/status":
                 st = supervisor.status()
                 with hub.lock:
@@ -175,7 +193,7 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                     return self._json({"rows": stats.level_series(q["call"][:12].upper(), hours)})
                 return self._json(stats.report(hours))
             if u.path == "/api/far":
-                return self._json(stats.far_report(min(max(num("hours", 720), 1), 8760), q.get("direct") == "1"))
+                return self._json(stats.far_report(min(max(num("hours", 720), 0), 8760), q.get("direct") == "1"))
             if u.path == "/api/stations":
                 if "after" in q:     # incremental: solo lo que ha cambiado desde «after»
                     return self._json(dict(store.changes(q.get("boot", ""), num("after")), now=time.time()))
@@ -240,6 +258,13 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                     return self._direwolf(body)
                 if route == "/api/tx":
                     return self._tx(body)
+                if route == "/api/notify":
+                    return self._json(notifier.command(body))
+                if route == "/api/backup":
+                    backup.start()
+                    return self._json({"result": "ok"})
+                if route == "/api/book":
+                    return self._book(body)
             except TxError as e:
                 return self._err(409, str(e))
             except (ValueError, KeyError, TypeError) as e:
@@ -247,6 +272,18 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             except OSError as e:
                 return self._err(503, str(e))
             self._err(404, "no existe")
+
+        def _book(self, b):
+            if "contacts" in b:
+                rows = {}
+                for c in list(b["contacts"])[:100]:
+                    call = str(c["call"]).strip().upper()
+                    parse_call(call)
+                    rows[call] = {"call": call, "name": str(c.get("name", "")).strip()[:30]}
+                controls.set("contacts", sorted(rows.values(), key=lambda c: c["call"]))
+            if "templates" in b:
+                controls.set("templates", list(dict.fromkeys(clean_text(str(t)) for t in list(b["templates"])[:50])))
+            self._json(book())
 
         def _radio(self, b):
             if not radio.enabled or not radio.state["connected"]:

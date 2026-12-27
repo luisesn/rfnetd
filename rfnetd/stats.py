@@ -40,6 +40,17 @@ def distance_km(lat1, lon1, lat2, lon2):
     return 12742 * math.asin(min(1.0, math.sqrt(a)))
 
 
+def flying(symbol, comment):
+    """Globos, aviones y demás: se oyen desde lejísimos y no dicen nada de la cobertura en tierra."""
+    m = aprs.ALT_RE.search(comment or "")
+    return symbol in tuple("O^'XS") or bool(m and int(m[1]) > 10000)      # pies
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    a, b, d = math.radians(lat1), math.radians(lat2), math.radians(lon2 - lon1)
+    return math.degrees(math.atan2(math.sin(d) * math.cos(b), math.cos(a) * math.sin(b) - math.sin(a) * math.cos(b) * math.cos(d))) % 360
+
+
 class Accumulator:
     """(hora, tipo, clave) -> [n, total, mín, máx]"""
 
@@ -151,7 +162,8 @@ class Stats:
         return out
 
     def far_report(self, hours, direct=False):
-        rows = self.farthest(time.time() - hours * 3600, direct)
+        """hours = 0: los récords guardados para siempre."""
+        rows = self.farthest(time.time() - hours * 3600, direct) if hours else self.history.records(direct)
         for r in rows:
             path = json.loads(r.pop("path") or "[]")
             r["call"], r["direct"] = r.pop("key"), not any(p.endswith("*") for p in path)
@@ -159,6 +171,41 @@ class Stats:
         pos = self.history.last_positions(sorted({d for r in rows for d in r["digis"]}))
         return {"now": time.time(), "rows": rows,
                 "digis": {c: p for c, p in pos.items() if distance_km(self.lat, self.lon, *p) <= MAX_KM}}
+
+    CELL = (0.05, 0.07)      # grados de latitud y longitud por casilla: unos 5,5 km de lado
+
+    def coverage(self, hours, near=100):
+        """Zonas desde las que se oye a las estaciones: en directo o solo gracias a un digipeater, y alcance por rumbo."""
+        now, cells = time.time(), {}
+        sectors = [{"km": 0, "call": None, "direct": 0, "via": 0} for _ in range(36)]
+        if not (self.lat or self.lon):
+            return {"now": now, "cells": [], "sectors": sectors, "near": near, "size": self.CELL}
+        seen = [set() for _ in range(36)]
+        direct = [dict(r, direct=True) for r in self.history.radio_positions(now - hours * 3600, True)]
+        for r in direct + self.history.radio_positions(now - hours * 3600):
+            km = distance_km(self.lat, self.lon, r["lat"], r["lon"])
+            if r["key"] == self.me or not CALL_RE.match(r["key"]) or km > MAX_KM or flying((r["sym"] or "")[1:], r["comment"]) or (not r.get("direct") and km > near) or (km > 50 and self._jump(r)):
+                continue
+            k = (math.floor(r["lat"] / self.CELL[0]), math.floor(r["lon"] / self.CELL[1]))
+            c = cells.setdefault(k, {"lat": round(k[0] * self.CELL[0], 4), "lon": round(k[1] * self.CELL[1], 4), "direct": 0, "all": 0, "calls": set(), "ts": 0, "km": round(km)})
+            c["calls"].add(r["key"])
+            c["ts"] = max(c["ts"], r["ts"])
+            i = int(bearing(self.lat, self.lon, r["lat"], r["lon"]) // 10) % 36
+            if r.get("direct"):
+                c["direct"] += r["n"]
+                if km > sectors[i]["km"]:
+                    sectors[i].update(km=round(km, 1), call=r["key"])
+                if km <= near:
+                    sectors[i]["direct"] += 0 if k in seen[i] else 1
+                    seen[i].add(k)
+            else:
+                c["all"] += r["n"]
+        for k, c in cells.items():
+            c["calls"] = sorted(c["calls"])[:12]
+            if not c["direct"]:
+                i = int(bearing(self.lat, self.lon, c["lat"] + self.CELL[0] / 2, c["lon"] + self.CELL[1] / 2) // 10) % 36
+                sectors[i]["via"] += 1
+        return {"now": now, "cells": list(cells.values()), "sectors": sectors, "near": near, "size": self.CELL}
 
     def report(self, hours):
         self.flush()

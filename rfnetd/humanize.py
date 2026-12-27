@@ -69,8 +69,8 @@ def aprs_packet(p):
     return "%s%s paquete %s — %s" % (prefix, who, p.get("type", "?"), _via(p))
 
 
-# Consejos que Direwolf escribe al arrancar: contienen «can't» o «error» pero no son fallos.
-DW_IGNORE_RE = re.compile(r"^(Don't be surprised|and you see messages like)")
+# Consejos y ayuda que Direwolf escribe al arrancar: contienen «can't» o «error» pero no son fallos.
+DW_IGNORE_RE = re.compile(r"^\s*(Don't be surprised|and you see messages like|-e ber\b)")
 # Paquetes ajenos mal formados: no son un problema de esta estación, se resumen cada hora.
 DW_DECODE_RE = re.compile(r"Unknown APRS Data Type Indicator|Message number is missing", re.I)
 # Conexión con APRS-IS -> (estado, servidor)

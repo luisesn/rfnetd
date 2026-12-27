@@ -5,7 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a246a">
 <title>Interface &lt;rfnetd&gt;</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script>
+// Detrás de un proxy sin barra final (https://host/aprs) lo relativo apuntaría a la raíz del host
+if (!/(\/|\.[a-z]+)$/i.test(location.pathname)) { const b = document.createElement("base"); b.href = location.pathname + "/"; document.head.prepend(b); }
+</script>
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="leaflet/leaflet.min.css">
 <style>
 /* ═══ WinBox Legacy Theme (mismo estilo que la app del TK780) ═══ */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -41,7 +47,7 @@ body { background: #008080; font-family: Tahoma, 'MS Sans Serif', Arial, sans-se
 .lbl { width: 150px; flex-shrink: 0; }
 .val { font-weight: bold; }
 .unit { color: #555; font-size: 10px; }
-input[type=number], input[type=text], select { background: #fff; border: 2px solid; border-color: #808080 #fff #fff #808080;
+input[type=number], input[type=text], input[type=password], select { background: #fff; border: 2px solid; border-color: #808080 #fff #fff #808080;
    box-shadow: inset 1px 1px 0 #404040; padding: 1px 3px; font: inherit; outline: none; color: #000; }
 input[type=number] { width: 64px; } input[type=text] { width: 220px; } select { min-width: 168px; cursor: pointer; }
 input[type=range] { width: 130px; accent-color: #0a246a; vertical-align: middle; }
@@ -75,6 +81,14 @@ button:disabled:active { border-color: #fff #808080 #808080 #fff; padding: 3px 8
 #stlist { flex: 1; overflow: auto; }
 .st { padding: 3px 6px; border-bottom: 1px solid #e0ddd6; cursor: pointer; }
 .st:hover { background: #dde6f5; } .st.sel { background: #0a246a; color: #fff; } .st small { display: block; color: #666; } .st.sel small { color: #c8d4ee; }
+.covkey { padding: 5px 6px; border-bottom: 1px solid #808080; } .covkey i { display: inline-block; width: 12px; height: 12px; margin: 0 4px 0 2px; vertical-align: -2px; } .covkey small { display: block; color: #555; margin-top: 3px; } .st small.deaf { color: #aa0000; font-weight: bold; }
+.side.iscov span.notcov, .side.iscov label.notcov { display: none; } .side .notcov button { min-width: 0; }
+/* avisos y agenda */
+.chip { display: inline-flex; margin: 0 4px 4px 0; } .chip button { min-width: 0; } .chips { display: flex; flex-wrap: wrap; align-items: center; }
+#book summary { cursor: pointer; padding: 3px 0; }
+.wstep { display: flex; gap: 10px; margin: 8px 0 12px; } .wstep > div { flex: 1; min-width: 0; } .wstep > div > div { margin-top: 5px; line-height: 1.5; } .wnum { flex: 0 0 24px; height: 24px; border-radius: 50%; background: #0a246a; color: #fff; text-align: center; line-height: 24px; font-weight: bold; }
+.copy { font-family: ui-monospace, Consolas, monospace; min-width: 0; user-select: text; max-width: 100%; overflow-wrap: anywhere; } input.tok { flex: 1 1 200px; min-width: 0; }
+#p-notify .row.unit { height: auto; }
 /* logs */
 .logbox { flex: 1; overflow: auto; padding: 4px 6px; font: 11px/1.45 ui-monospace, Consolas, 'Courier New', monospace; }
 .logbox div { white-space: pre-wrap; word-break: break-word; }
@@ -118,7 +132,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
   .wb-body { margin: 0; padding: 6px; border-width: 1px 0; }
   .unit, .viz-title { font-size: 12px; }
   /* 16px evita que iOS amplíe la página al enfocar un campo */
-  input[type=text], input[type=number], input[type=datetime-local], select { font-size: 16px; min-height: 38px; padding: 4px 6px; }
+  input[type=text], input[type=password], input[type=number], input[type=datetime-local], select { font-size: 16px; min-height: 38px; padding: 4px 6px; }
   input[type=checkbox], input[type=radio] { width: 20px; height: 20px; vertical-align: middle; }
   input[type=range] { flex: 1; width: auto; min-height: 34px; }
   input[type=text] { width: auto; flex: 1 1 140px; min-width: 0; } input[type=number] { width: 96px; }
@@ -162,7 +176,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
   <div class="wb-tabs" id="tabs">
     <span class="wb-tab active" data-t="map">Mapa</span><span class="wb-tab" data-t="msgs">Mensajes</span><span class="wb-tab" data-t="ssid">SSID</span><span class="wb-tab" data-t="stats">Estadísticas</span><span class="wb-tab" data-t="radio">Radio</span>
     <span class="wb-tab" data-t="dw">Direwolf</span><span class="wb-tab" data-t="audio">Audio</span>
-    <span class="wb-tab" data-t="net">Red</span><span class="wb-tab" data-t="events">Eventos</span><span class="wb-tab" data-t="logs">Logs</span>
+    <span class="wb-tab" data-t="net">Red</span><span class="wb-tab" data-t="notify">Avisos</span><span class="wb-tab" data-t="events">Eventos</span><span class="wb-tab" data-t="logs">Logs</span>
   </div>
 
   <div class="wb-body">
@@ -170,10 +184,10 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     <div class="pane on" id="p-map">
       <div id="map" class="sunken"></div>
       <div class="side">
-        <div class="row"><select id="mapmode" title="Qué se ve en el mapa"><option value="live">En vivo</option><option value="far">Histórico solo radio</option></select><label><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
+        <div class="row"><select id="mapmode" title="Qué se ve en el mapa"><option value="live">En vivo</option><option value="far">Histórico solo radio</option><option value="cov">Cobertura directa</option></select><label class="notcov"><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
         <div class="row live"><label><input type="checkbox" id="showis"> Estaciones solo de Internet</label></div>
-        <div class="row far"><select id="farhours" class="w-s" title="Periodo"><option value="24">24 horas</option><option value="168">7 días</option><option value="720" selected>30 días</option></select><label title="Sin pasar por ningún digipeater"><input type="checkbox" id="fardirect"> Solo directas</label></div>
-        <div class="row"><b><span class="live">Estaciones</span><span class="far">Más lejanas</span> <span id="nst"></span></b><select id="stsort" class="w-s live" title="Orden"><option value="t">recientes</option><option value="d">más cercanas</option><option value="f">más lejanas</option></select></div>
+        <div class="row far"><select id="farhours" class="w-s" title="Periodo"><option value="24">24 horas</option><option value="168">7 días</option><option value="720" selected>30 días</option><option value="0">siempre (récords)</option></select><label class="notcov" title="Sin pasar por ningún digipeater"><input type="checkbox" id="fardirect"> Solo directas</label></div>
+        <div class="row"><b><span class="live">Estaciones</span><span class="far" id="fartitle">Más lejanas</span> <span id="nst"></span></b><span class="far notcov"><button id="far-csv" title="Exportar la lista">CSV</button> <button id="far-gpx" title="Exportar como puntos">GPX</button></span><select id="stsort" class="w-s live" title="Orden"><option value="t">recientes</option><option value="d">más cercanas</option><option value="f">más lejanas</option></select></div>
         <div class="sunken" id="stlist"></div>
       </div>
     </div>
@@ -230,6 +244,22 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     <!-- RED -->
     <div class="pane" id="p-net"><div class="scroll"><table class="kv" id="n-table"></table></div></div>
 
+    <!-- AVISOS -->
+    <div class="pane" id="p-notify"><div class="scroll"><div class="cols">
+      <div class="wb-group"><span class="lg">Qué avisar</span>
+        <div class="row"><label><input type="checkbox" id="n-msg"> Mensajes para esta estación</label></div>
+        <div class="row"><label><input type="checkbox" id="n-dx"> <span>Aperturas (directa a más de <span id="n-dxkm"></span>) y récords</span></label></div>
+        <div class="row"><label><input type="checkbox" id="n-digi"> Digipeaters que dejan de oírse o vuelven</label></div>
+        <div class="msg" id="n-kmsg"></div><div class="unit" id="n-best"></div></div>
+      <div class="wb-group"><span class="lg">En este dispositivo</span>
+        <div class="row"><button id="n-push" disabled>Activar en este dispositivo</button><button id="n-install" style="display:none">Instalar como aplicación</button></div>
+        <div class="unit" id="n-pwhy"></div><div class="msg" id="n-pmsg"></div><div id="n-subs"></div></div>
+      <div class="wb-group"><span class="lg">Telegram</span><div id="n-tg"></div><div class="msg" id="n-tmsg"></div></div>
+      <div class="wb-group"><span class="lg">Digipeaters vigilados</span><div class="unit">Los que se oyen con regularidad sin intermediarios. El plazo se ajusta solo a lo habitual de cada uno.</div><div class="xscroll" id="n-digis"></div></div>
+      <div class="wb-group"><span class="lg">Copia de seguridad</span><div class="unit" id="n-bk"></div><div id="n-bkl"></div>
+        <div class="row"><button id="n-bkrun">Hacer una ahora</button></div><div class="msg" id="n-bkmsg"></div></div>
+    </div></div></div>
+
     <!-- MENSAJES -->
     <div class="pane md" id="p-msgs">
       <div class="side">
@@ -249,6 +279,12 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
           <button id="tx-status" title="Envía el texto como estado (>)">Estado</button>
           <button id="tx-pos" title="Envía tu posición fija; el texto es el comentario">Posición</button>
         </div>
+        <details id="book" style="display:none"><summary>Agenda y textos</summary>
+          <div class="chips"><span class="unit">Para:&nbsp;</span><span id="bk-calls" class="chips"></span></div>
+          <div class="chips"><span class="unit">Textos:&nbsp;</span><span id="bk-texts" class="chips"></span><span class="chip"><button id="bk-edit">Editar</button></span><span id="bk-msg" class="msg err"></span></div>
+          <div class="row" id="bk-form" style="display:none"><input type="text" id="bk-call" class="w-s" placeholder="indicativo" maxlength="9" autocapitalize="characters"><input type="text" id="bk-name" class="w-s" placeholder="nombre" maxlength="30"><button id="bk-addc">Añadir a la agenda</button>
+            <input type="text" id="bk-text" class="w-m" placeholder="texto nuevo" maxlength="67"><button id="bk-addt">Añadir texto</button></div>
+        </details>
         <div class="row unit"><span id="tx-count"></span><span id="tx-info"></span>
           <label id="ackbox" style="display:none" title="Responde con ack a los mensajes con número recibidos para esta estación (transmite por radio)"><input type="checkbox" id="tx-autoack"> ack automático</label></div>
       </div>
@@ -266,7 +302,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
       </div>
       <div class="col grow detail">
         <div class="row"><button class="back" title="Volver a la lista">◀</button><b id="sd-title">Elige una estación</b>
-          <button id="sd-map" disabled>Ver rastro en el mapa</button><button id="sd-clear">Quitar rastro</button></div>
+          <button id="sd-map" disabled>Ver rastro en el mapa</button><button id="sd-clear">Quitar rastro</button><button id="sd-csv" disabled title="Exportar las posiciones">CSV</button><button id="sd-gpx" disabled title="Exportar el rastro">GPX</button></div>
         <div class="row"><label><input type="radio" name="sd" value="pos" checked> Posiciones</label>
           <label><input type="radio" name="sd" value="msg"> Mensajes</label>
           <label id="sd-ackl" style="display:none"><input type="checkbox" id="sd-ack"> ver ack</label><span class="unit" id="sd-info"></span></div>
@@ -316,7 +352,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="leaflet/leaflet.min.js"></script>
 <script>
 "use strict";
 // Todo texto que llega por radio es no fiable: se inserta solo con textContent.
@@ -365,6 +401,7 @@ document.querySelectorAll("#tabs .wb-tab").forEach(t => t.onclick = () => {
   if (tab === "msgs") { loadConvs(); liveMsgs(); unread = 0; showUnread(); }
   if (tab === "ssid") pollSsids(true);
   if (tab === "stats") pollStats(true);
+  if (tab === "notify") pollNotify(true).catch(() => {});
   tick();
 });
 
@@ -687,7 +724,7 @@ function notifyMsg(m) {
   const t = $("toast"); t.replaceChildren(el("b", "", "Mensaje de " + m.src), el("div", "", m.text.slice(0, 120)));
   t.style.display = "block"; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 20000);
   t.onclick = () => { t.style.display = "none"; document.querySelector('#tabs [data-t="msgs"]').click(); openDetail("p-msgs", true); selectConv(m.conv, m.src); };
-  try { if (window.Notification && Notification.permission === "granted" && document.hidden) new Notification("Mensaje APRS de " + m.src, {body: m.text}); } catch (e) {}
+  try { if (window.Notification && Notification.permission === "granted" && document.hidden && !pushSub) new Notification("Mensaje APRS de " + m.src, {body: m.text}); } catch (e) {}
 }
 async function pollMine() {
   if (mineId === null) { const d = await getJSON("/api/messages?limit=1"); me = d.me; mineId = d.rows.length ? d.rows[d.rows.length - 1].id : 0; return; }
@@ -698,7 +735,7 @@ async function pollMine() {
 async function loadTx() {
   txInfo = await getJSON("/api/tx");
   const on = txInfo.enabled && txInfo.control;
-  $("txbox").style.display = on ? "" : "none";
+  $("txbox").style.display = $("book").style.display = on ? "" : "none";
   $("tx-info").textContent = !txInfo.control ? "Solo lectura: define [web] password para poder transmitir."
     : !txInfo.enabled ? "Transmisión desactivada ([tx] enabled en rfnetd.conf). Se guardan los mensajes APRS recibidos; las copias repetidas se agrupan en «×N»."
     : (txInfo.blocked ? "⚠ No se puede transmitir ahora: " + txInfo.blocked + ". " : "") +
@@ -868,7 +905,7 @@ const farWhen = ts => new Date(ts * 1000).toLocaleString([], {day: "2-digit", mo
 function farPopup(s) {
   const d = el("div"); d.append(el("b", "", s.call));
   for (const l of [`a ${kmText(s.km)}, rumbo ${Math.round(bearing(s))}°`, `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`, s.comment && s.comment.trim() ? "«" + s.comment.trim() + "»" : null,
-    "oída allí por última vez: " + new Date(s.ts * 1000).toLocaleString(), num(s.n) + (s.n === 1 ? " posición recibida" : " posiciones recibidas") + " por radio en el periodo",
+    "oída allí por última vez: " + new Date(s.ts * 1000).toLocaleString(), !s.n ? null : num(s.n) + (s.n === 1 ? " posición recibida" : " posiciones recibidas") + " por radio en el periodo",
     s.direct ? "recibida directamente, sin digipeaters" : "ruta: " + s.route.join(" → ") + " → " + (own ? own.callsign : "aquí")].filter(Boolean)) d.append(el("div", "", l));
   return d;
 }
@@ -879,10 +916,10 @@ async function loadFar(fit) {
   catch (e) { if (gen === farGen) $("nst").textContent = "(error al cargar)"; return; }
   if (gen !== farGen) return;           // se cambió de vista o de periodo mientras cargaba
   const open = far && Object.values(far.marks).some(m => m.isPopupOpen()); if (open && !fit) return;
-  far = {by: {}, digis: d.digis, marks: {}}; farLayer.clearLayers();
+  far = {by: {}, digis: d.digis, marks: {}, rows: d.rows, load: loadFar}; farLayer.clearLayers();
   const box = $("stlist"), top = fit ? 0 : box.scrollTop; box.replaceChildren(); $("nst").textContent = "(" + d.rows.length + ")";
   for (const s of d.rows) {
-    s.table = s.sym[0]; s.symbol = s.sym.slice(1); s.route = [s.call, ...s.digis]; s.dir = "rx"; s.rf_count = s.n; far.by[s.call] = s;
+    s.table = s.sym[0]; s.symbol = s.sym.slice(1); s.route = [s.call, ...s.digis]; s.dir = "rx"; s.rf_count = s.n || 1; far.by[s.call] = s;
     const r = el("div", "st" + (s.call === selected ? " sel" : "")); r.dataset.call = s.call;
     r.append(el("b", "", s.call), " " + whereText(s), el("small", "", farWhen(s.ts) + " · " + (s.direct ? "directa" : "vía " + (s.digis.join(" → ") || "digi sin identificar"))));
     r.onclick = () => select(s.call, true); box.appendChild(r);
@@ -894,14 +931,16 @@ async function loadFar(fit) {
   if (fit && d.rows.length) map.fitBounds(d.rows.map(s => [s.lat, s.lon]).concat(own ? [[own.lat, own.lon]] : []), {padding: [30, 30]});
 }
 function setMapMode() {
-  const on = $("mapmode").value === "far"; $("p-map").querySelector(".side").classList.toggle("isfar", on);
+  const cov = $("mapmode").value === "cov", on = cov || $("mapmode").value === "far", side = $("p-map").querySelector(".side");
+  side.classList.toggle("isfar", on); side.classList.toggle("iscov", cov); $("fartitle").textContent = cov ? "Alcance por rumbo" : "Más lejanas"; $("farhours").options[3].hidden = $("farhours").options[3].disabled = cov;
+  if (cov && $("farhours").value === "0") $("farhours").value = "720";
   farGen++; farLayer.clearLayers(); $("stlist").replaceChildren(); $("stlist").scrollTop = 0; selected = null;
-  far = on ? {by: {}, digis: {}, marks: {}} : null;
-  if (on) { for (const c of Object.keys(markers)) { markers[c].remove(); delete markers[c]; } drawRoutes(); loadFar(true); }
+  far = on ? {by: {}, digis: {}, marks: {}, load: cov ? loadCoverage : loadFar} : null;
+  if (on) { for (const c of Object.keys(markers)) { markers[c].remove(); delete markers[c]; } drawRoutes(); far.load(true); }
   else { pollStations(true); if (own) map.setView([own.lat, own.lon], 9); }
 }
 $("mapmode").value = "live"; $("mapmode").onchange = setMapMode;
-$("farhours").onchange = $("fardirect").onchange = () => loadFar(true);
+$("farhours").onchange = $("fardirect").onchange = () => far && far.load(true);
 // Solo se piden los cambios; la lista y el mapa se redibujan si hay novedades o cada 15 s (para «hace …»).
 let stBoot = "", stSeq = 0, stDrawn = 0;
 async function pollStations(force) {
@@ -909,7 +948,7 @@ async function pollStations(force) {
   if (d.full) stations = {};
   for (const s of d.stations) stations[s.call] = s;
   stBoot = d.boot; stSeq = d.seq;
-  if (far) { if (tab === "map" && Date.now() - farAt > 120000) loadFar(false); return; }
+  if (far) { if (tab === "map" && Date.now() - farAt > 120000) far.load(false); return; }
   if (!force && !d.full && !d.stations.length && Date.now() - stDrawn < 15000) return;
   stDrawn = Date.now();
   for (const c of Object.keys(stations)) if (d.now - stations[c].last_heard > d.max_age) delete stations[c];
@@ -980,7 +1019,7 @@ async function pollSsids(force) {
 function selectSsid(sel) {
   ssidSel = sel; ssidSig = ""; openDetail("p-ssid", true);
   $("sd-title").textContent = sel.call ? sel.call : sel.base + " (todos los SSID)";
-  $("sd-map").disabled = false;
+  $("sd-map").disabled = $("sd-csv").disabled = $("sd-gpx").disabled = false;
   sdReset(); pollSsids(true);
 }
 function sdReset() { sdGen++; $("sd-log").replaceChildren(); sdOldest = 0; sdDone = false; sdPages = 0; sdAt = Date.now(); sdMore(true); }
@@ -1163,6 +1202,7 @@ async function tick() {
   if (tab === "msgs") jobs.push(loadConvs(), liveMsgs());
   if (tab === "ssid") jobs.push(pollSsids(false), pollSsidDetail());
   if (tab === "stats") jobs.push(pollStats(false));
+  if (tab === "notify") jobs.push(pollNotify(false));
   if (tab === "radio" || !radioSel) jobs.push(pollRadio());
   if (tab === "dw") jobs.push(loadDw(false));
   if (tab === "net") jobs.push(pollNet());
@@ -1175,8 +1215,9 @@ async function loop() {
   loopTimer = setTimeout(loop, document.hidden ? 15000 : 2000);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loop(); });
-loop();
+addEventListener("DOMContentLoaded", loop);      // cuando ya está cargado extra.js
 </script>
 <div id="toast"></div><div id="tip"></div>
+<script src="extra.js"></script>
 </body>
 </html>

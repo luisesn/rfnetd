@@ -2,8 +2,12 @@ import argparse
 import os
 import signal
 import threading
+import traceback
 
 from . import aprs
+from .backup import Backup
+from .notify import Notifier
+from .watch import Watcher
 from .audio import Streamer
 from .config import Config
 from .dwconf import Controls
@@ -38,8 +42,12 @@ def main():
     radio = Radio(cfg, hub)
     audio = Streamer(cfg, hub)
     tx = hub.tx = Transmitter(cfg, hub, history, radio, controls)
+    notifier = hub.notifier = Notifier(os.path.join(data_dir, "notify.json"), hub, cfg.get("notify", "contact"))
+    watch = Watcher(cfg, hub, history, stats, notifier)
+    backup = Backup(cfg, hub, args.config)
     sup = Supervisor(cfg, hub, controls)
-    httpd = make_server(cfg, hub, store, sup, radio, audio, controls, history, tx, stats)
+    httpd = make_server(cfg, hub, store, sup, radio, audio, controls, history, tx, stats, notifier, watch, backup)
+    watch.sup, watch.radio, hub.watch = sup, radio, watch
     stop = threading.Event()
 
     if n:
@@ -55,9 +63,18 @@ def main():
             store.save()
             stats.flush()
             k += 1
+            if ready.is_set():
+                try:
+                    watch.tick()
+                    if k % 10 == 0 and backup.due():
+                        backup.start()
+                except Exception:  # noqa: BLE001 - la vigilancia no debe parar el guardado
+                    traceback.print_exc()
             if k % 60 == 0:
                 history.prune()
                 history.prune_internet()
+
+    ready = threading.Event()
 
     def backfill():
         rows = 0 if first_run else stats.backfill()
@@ -68,6 +85,7 @@ def main():
         if any(n.values()):
             hub.log("Limpieza de lo recibido por Internet hace más de %d días: %d posiciones, %d mensajes, %d eventos y %d líneas de log" % (
                 history.internet_days, n["positions"], n["messages"], n["events"], n["raw"]))
+        ready.set()
 
     threading.Thread(target=saver, daemon=True).start()
     if first_run:
@@ -88,6 +106,7 @@ def main():
     radio.shutdown()
     tx.shutdown()
     audio.shutdown()
+    notifier.shutdown()
     httpd.shutdown()
     store.save()
     stats.flush()
