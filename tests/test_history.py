@@ -36,6 +36,35 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(self.hist.raw("capture", q="line 24")), 11)  # 24, 240..249
         self.assertEqual(len(self.hist.raw("capture", q="100%_")), 0)   # comodines escapados
 
+    def test_search_in_chunks_covers_everything(self):
+        for i in range(300):
+            self.hist.add_raw(1000 + i * 700, 5000 + i, "capture" if i % 2 else "radio", "aguja %d" % i if i % 50 == 1 else "paja")
+        got, before, calls = [], 0, 0
+        while True:
+            d = self.hist.search("raw", "aguja", "capture", before, limit=2, budget=0)   # sin tiempo: un tramo por petición
+            got = [r["text"] for r in d["rows"]] + got
+            calls += 1
+            if d["done"]:
+                break
+            before = d["next"]
+        self.assertEqual(got, ["aguja %d" % i for i in (1, 51, 101, 151, 201, 251)])
+        self.assertGreater(calls, 3)
+        self.assertEqual(self.hist.search("raw", "aguja", "radio")["rows"], [])
+        self.assertEqual([r["text"] for r in self.hist.search("raw", "aguja", until=5101)["rows"]], ["aguja 1", "aguja 51", "aguja 101"])
+
+    def test_reads_do_not_wait_for_the_writer_lock(self):
+        self.hub.ingest("capture", "a")
+        self.hist.flush()
+        with self.hist.lock:
+            self.assertEqual(len(self.hist.raw("capture")), 1)
+            self.assertEqual(self.hist.conversations(), [])
+
+    def test_igate_downlink_stays_out_of_the_database(self):
+        for text in ("[ig>tx] EA1AAA>APRS,TCPIP*:>hola", "[rx>ig] #", "[ig>tx] EA1AAA>APRS,TCPIP*::N0CALL-5 :para mi{1", "[0.3] EA1AAA>APRS:>rf"):
+            self.hub.ingest("direwolf", text)
+        self.assertEqual([r["text"][:7] for r in self.hist.raw("direwolf")], ["[ig>tx]", "[0.3] E"])
+        self.assertEqual(len(self.hub.get_raw("direwolf")[0]), 4)       # en directo se ve todo
+
     def test_ids_continue_after_restart(self):
         self.hub.ingest("capture", "a")
         self.hist.flush()

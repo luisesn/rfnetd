@@ -7,6 +7,8 @@ import sqlite3
 import threading
 import time
 
+from urllib.parse import quote
+
 from .ssids import split_call
 
 SCHEMA = """
@@ -22,9 +24,14 @@ CREATE TABLE IF NOT EXISTS positions(id INTEGER PRIMARY KEY AUTOINCREMENT, ts RE
   dir TEXT, gateway TEXT, path TEXT, comment TEXT, speed REAL, course REAL, sym TEXT);
 CREATE INDEX IF NOT EXISTS pos_key ON positions(key, id);
 CREATE INDEX IF NOT EXISTS pos_base ON positions(base, id);
+CREATE INDEX IF NOT EXISTS pos_key_ts ON positions(key, ts);
 """
 BULLETIN_RE = re.compile(r"^(BLN|NWS|SKY|CWA|BOM|ANN)", re.I)
 LOG_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d{3} (.*)$")
+
+
+SEARCH_CHUNK = 20000      # ids por tramo al buscar texto
+SEARCH_BUDGET = 1.5       # s por petición; si no acaba, el cliente sigue desde «next»
 
 
 def _like(q):
@@ -32,9 +39,10 @@ def _like(q):
 
 
 class History:
-    def __init__(self, path, days=30, max_raw_rows=400000):
+    def __init__(self, path, days=30, max_raw_rows=1000000):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.days, self.max_raw_rows = days, max_raw_rows
+        self.ro_uri = "file:%s?mode=ro" % quote(os.path.abspath(path))
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
@@ -51,6 +59,16 @@ class History:
         self._last_pos = {}   # clave -> (lat, lon, ts): evita guardar la misma posición una y otra vez
         self.q = queue.Queue()
         threading.Thread(target=self._writer, daemon=True, name="history").start()
+
+    def _read(self, *queries):
+        """Consultas en una conexión propia de solo lectura (WAL): no bloquean a quien escribe.
+        queries: (sql, args)… -> lista de listas de dicts."""
+        con = sqlite3.connect(self.ro_uri, uri=True, timeout=10)
+        try:
+            con.row_factory = sqlite3.Row
+            return [[dict(r) for r in con.execute(sql, args)] for sql, args in queries]
+        finally:
+            con.close()
 
     # --- escritura por lotes (cuida la SD) ---
     def _writer(self):
@@ -135,20 +153,14 @@ class History:
             return []
         if before:
             where.append("id < ?"); args.append(before)
-        with self.lock:
-            cur = self.db.execute("SELECT * FROM positions WHERE %s ORDER BY id DESC LIMIT ?" % " AND ".join(where), args + [limit])
-            names = [d[0] for d in cur.description]
-            return [dict(zip(names, r)) for r in cur.fetchall()]
+        return self._read(("SELECT * FROM positions WHERE %s ORDER BY id DESC LIMIT ?" % " AND ".join(where), args + [limit]))[0]
 
     def station_summaries(self):
         """({clave: (n, ultimo)}) de posiciones, mensajes enviados y mensajes recibidos."""
-        with self.lock:
-            pos = {k: (n, t) for k, n, t in self.db.execute("SELECT key, COUNT(*), MAX(ts) FROM positions GROUP BY key")}
-            sent = {k: (n, t) for k, n, t in self.db.execute(
-                "SELECT src, COUNT(*), MAX(ts) FROM messages WHERE kind = 'msg' GROUP BY src")}
-            rcvd = {k: (n, t) for k, n, t in self.db.execute(
-                "SELECT dest, COUNT(*), MAX(ts) FROM messages WHERE kind = 'msg' GROUP BY dest")}
-        return pos, sent, rcvd
+        res = self._read(("SELECT key k, COUNT(*) n, MAX(ts) t FROM positions GROUP BY key", ()),
+                         ("SELECT src k, COUNT(*) n, MAX(ts) t FROM messages WHERE kind = 'msg' GROUP BY src", ()),
+                         ("SELECT dest k, COUNT(*) n, MAX(ts) t FROM messages WHERE kind = 'msg' GROUP BY dest", ()))
+        return tuple({r["k"]: (r["n"], r["t"]) for r in rows} for rows in res)
 
     # --- mensajes APRS ---
     def add_message(self, ts, pkt, status=None, tries=None):
@@ -208,10 +220,7 @@ class History:
         ids = [int(i) for i in ids][:200]
         if not ids:
             return []
-        with self.lock:
-            cur = self.db.execute("SELECT * FROM messages WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)
-            names = [d[0] for d in cur.description]
-            return [dict(zip(names, r)) for r in cur.fetchall()]
+        return self._read(("SELECT * FROM messages WHERE id IN (%s)" % ",".join("?" * len(ids)), ids))[0]
 
     # --- consultas paginadas (id descendente, se devuelven en orden cronológico) ---
     def _page(self, table, cols, where, args, before, until, q, limit, qcols):
@@ -224,12 +233,43 @@ class History:
             where.append("(" + " OR ".join("%s LIKE ? ESCAPE '\\'" % c for c in qcols) + ")")
             args += [_like(q)] * len(qcols)
         sql = "SELECT %s FROM %s %s ORDER BY id DESC LIMIT ?" % (cols, table, ("WHERE " + " AND ".join(where)) if where else "")
-        with self.lock:
-            cur = self.db.execute(sql, args + [limit])
-            names = [d[0] for d in cur.description]
-            rows = [dict(zip(names, r)) for r in cur.fetchall()]
+        rows = self._read((sql, args + [limit]))[0]
         rows.reverse()
         return rows
+
+    def search(self, table, q, src="", before=0, until=0, limit=200, budget=SEARCH_BUDGET):
+        """Busca texto en «raw» o «events» de más nuevo a más antiguo, por tramos de ids y con tiempo acotado.
+        -> {"rows": en orden cronológico, "next": sigue antes de este id, "done": no queda nada más}"""
+        self.flush()
+        cols = "id AS seq, ts, text" if table == "raw" else "id AS seq, ts, src, level, text, call"
+        end, rows = time.monotonic() + budget, []
+        con = sqlite3.connect(self.ro_uri, uri=True, timeout=10)
+        try:
+            con.row_factory = sqlite3.Row
+            low = con.execute("SELECT COALESCE(MIN(id), 0) FROM " + table).fetchone()[0]
+            hi = before or con.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM " + table).fetchone()[0]
+            if until and not before:      # salta directamente a la fecha
+                r = con.execute("SELECT id FROM %s WHERE ts <= ? ORDER BY ts DESC LIMIT 1" % table, (until,)).fetchone()
+                hi = min(hi, r[0] + 1000) if r else low
+            while hi > low:
+                lo = hi - SEARCH_CHUNK
+                where, args = "id >= ? AND id < ? AND text LIKE ? ESCAPE '\\'", [lo, hi, _like(q)]
+                if src:
+                    where += " AND +src = ?"; args.append(src)      # «+»: recorrer por id es más rápido que por el índice
+                if until:
+                    where += " AND ts <= ?"; args.append(until)
+                rows += [dict(r) for r in con.execute(
+                    "SELECT %s FROM %s WHERE %s ORDER BY id DESC LIMIT ?" % (cols, table, where), args + [limit - len(rows)])]
+                hi = lo
+                if len(rows) >= limit:
+                    hi = rows[-1]["seq"]
+                    break
+                if time.monotonic() > end:
+                    break
+        finally:
+            con.close()
+        rows.reverse()
+        return {"rows": rows, "next": max(hi, low), "done": hi <= low}
 
     def raw(self, src, before=0, until=0, q="", limit=200):
         self.flush()
@@ -242,17 +282,15 @@ class History:
                           [src] if src else [], before, until, q, limit, ["text"])
 
     def conversations(self, limit=200):
-        with self.lock:
-            cur = self.db.execute(
-                "SELECT m.conv, c.n, c.last_id, m.ts, m.src, m.text, m.kind FROM "
-                "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' "
-                "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id", (limit,))
-            out = []
-            for conv, n, last_id, ts, src, text, kind in cur.fetchall():
-                out.append({"conv": conv, "n": n, "last_id": last_id, "ts": ts, "last_src": src,
-                            "last_text": text, "bulletin": conv.startswith("BLN:"),
-                            "peers": conv[4:].split() if conv.startswith("BLN:") else conv.split("|")})
-        return out
+        rows = self._read((
+            "SELECT m.conv, c.n, c.last_id, m.ts, m.src last_src, m.text last_text FROM "
+            "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' "
+            "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id ORDER BY c.last_id DESC", (limit,)))[0]
+        for r in rows:
+            conv = r["conv"]
+            r["bulletin"] = conv.startswith("BLN:")
+            r["peers"] = conv[4:].split() if r["bulletin"] else conv.split("|")
+        return rows
 
     def messages(self, conv="", before=0, after=0, q="", limit=100, to="", peer="", base="", noack=False):
         where, args = [], []
@@ -270,10 +308,7 @@ class History:
         if after:
             where.append("id > ?"); args.append(after)
             sql = "SELECT * FROM messages WHERE %s ORDER BY id LIMIT ?" % " AND ".join(where)
-            with self.lock:
-                cur = self.db.execute(sql, args + [limit])
-                names = [d[0] for d in cur.description]
-                return [dict(zip(names, r)) for r in cur.fetchall()]
+            return self._read((sql, args + [limit]))[0]
         return self._page("messages", "*", where, args, before, 0, q, limit, ["text", "src", "dest"])
 
     # --- mantenimiento ---

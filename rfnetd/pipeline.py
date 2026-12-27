@@ -11,6 +11,8 @@ from . import aprs, humanize
 
 # Con «-d i» Direwolf escribe «[rx>ig] user CALL pass PASSCODE …» al conectar: el passcode no debe llegar a logs ni histórico.
 SECRET_RE = re.compile(r"(\buser \S+ pass )\S+")
+# Tráfico que baja de APRS-IS y latidos del servidor: van al fichero de log y a la vista en directo, no a la base de datos.
+IGATE_NOISE_RE = re.compile(r"^\[(ig>tx\]|rx>ig\] #)")
 SOURCES = ("rfnetd", "direwolf", "tncattach", "capture", "radio", "audio")
 
 
@@ -28,6 +30,8 @@ class Hub:
         self.ptt_problem = None   # texto si el puerto del PTT de Direwolf está roto (lo pone el Supervisor)
         self.tx = None   # Transmitter, se asigna desde __main__
         self.counters = {"aprs_rx": 0, "aprs_ig": 0, "aprs_tx": 0, "aprs_gated": 0, "ip_packets": 0, "last_aprs": None, "last_rf_rx": None}
+        self.igate_raw = cfg.bool("history", "igate_raw")
+        self.to_me = "::%-9s:" % cfg.get("station", "callsign").upper()
         self.files = {}
         self._open_files()
 
@@ -55,7 +59,8 @@ class Hub:
             self.raw_id += 1
             row = {"seq": self.raw_id, "ts": ts, "text": text}
             self.raw[src].append(row)
-        self.history.add_raw(row["seq"], ts, src, text)
+        if self.igate_raw or src != "direwolf" or self.to_me in text or not IGATE_NOISE_RE.match(text):
+            self.history.add_raw(row["seq"], ts, src, text)
         if src in self.files and not replay:
             self.files[src].info(text)
 

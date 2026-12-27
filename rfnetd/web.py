@@ -127,9 +127,14 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 src = q.get("src", "direwolf")
                 if src not in hub.raw:
                     return self._err(400, "fuente desconocida")
+                if q.get("q"):
+                    return self._json(history.search("raw", q["q"][:100], src, num("before"), num("until"), min(num("limit", 200), 1000)))
                 return self._json({"rows": history.raw(src, num("before"), num("until"), q.get("q", "")[:100],
                                                        min(num("limit", 200), 1000))})
             if u.path == "/api/history/events":
+                if q.get("q"):
+                    return self._json(history.search("events", q["q"][:100], q.get("src", ""), num("before"), num("until"),
+                                                     min(num("limit", 200), 1000)))
                 return self._json({"rows": history.events(q.get("src", ""), num("before"), num("until"),
                                                           q.get("q", "")[:100], min(num("limit", 200), 1000))})
             if u.path == "/api/conversations":

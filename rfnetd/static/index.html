@@ -465,29 +465,36 @@ async function pollNet() {
 const PAGE = 200;
 function makeFeed(o) {
   // o: box, hist(params)->url, live(after)->url, render(row), ctl: {q, date, auto, paused, info, key}
-  let oldest = 0, newest = 0, loading = false, exhausted = false, key = null, timer = null, mode = "live";
+  let oldest = 0, newest = 0, loading = false, exhausted = false, key = null, timer = null, mode = "live", gen = 0, found = 0;
   const box = o.box;
   const params = () => ({q: o.ctl.q.value.trim(), until: o.ctl.date && o.ctl.date.value ? Math.floor(new Date(o.ctl.date.value).getTime() / 1000) : 0});
   const marker = txt => { const d = el("div", "t", txt); d.dataset.marker = "1"; return d; };
   async function older(initial) {
     if (loading || exhausted) return; loading = true;
+    const g = gen; let more = false;
     try {
-      const p = params(), k = o.ctl.key ? o.ctl.key() : "";
+      const p = params();
+      if (p.q) o.ctl.info.textContent = "buscando…";
       const d = await getJSON(o.hist({before: oldest, limit: PAGE, q: p.q, until: p.until}));
-      if (k !== (o.ctl.key ? o.ctl.key() : "")) return;           // cambió el filtro mientras cargaba
+      if (g !== gen) return;           // cambió el filtro mientras cargaba
       const first = box.querySelector("[data-marker]"); if (first) first.remove();
-      if (d.rows.length < PAGE) exhausted = true;
+      found += d.rows.length;
+      // las búsquedas llegan por tramos: «next» indica por dónde seguir y «done» si ya no queda nada
+      if (d.done !== undefined ? d.done : d.rows.length < PAGE) exhausted = true;
       const frag = document.createDocumentFragment();
-      if (exhausted) frag.appendChild(marker(d.rows.length || oldest ? "— inicio del histórico —" : "— sin resultados —"));
+      if (exhausted) frag.appendChild(marker(found ? "— inicio del histórico —" : "— sin resultados —"));
       d.rows.forEach(r => frag.appendChild(o.render(r)));
       const prev = box.scrollHeight; box.prepend(frag);
       if (initial) box.scrollTop = box.scrollHeight; else box.scrollTop += box.scrollHeight - prev;
-      if (d.rows.length) { oldest = d.rows[0].seq; newest = Math.max(newest, d.rows[d.rows.length - 1].seq); }
-      o.ctl.info.textContent = mode === "live" ? "" : (p.q ? "resultados de la búsqueda" : "histórico desde la fecha elegida");
-    } catch (e) { o.ctl.info.textContent = "error: " + e.message; } finally { loading = false; }
+      if (d.next) oldest = d.next; else if (d.rows.length) oldest = d.rows[0].seq;
+      if (d.rows.length) { newest = Math.max(newest, d.rows[d.rows.length - 1].seq); }
+      more = !!p.q && !exhausted && box.scrollHeight <= box.clientHeight + 80;   // aún no llena la vista: seguir buscando
+      o.ctl.info.textContent = mode === "live" ? "" : p.q ? found + " resultados" + (more ? ", buscando más atrás…" : exhausted ? "" : " (sube para ver más)") : "histórico desde la fecha elegida";
+    } catch (e) { if (g === gen) o.ctl.info.textContent = "error: " + e.message; } finally { if (g === gen) loading = false; }
+    if (more && g === gen) return older(initial);
   }
   async function reset() {
-    box.replaceChildren(); oldest = newest = 0; exhausted = false;
+    gen++; loading = false; found = 0; box.replaceChildren(); oldest = newest = 0; exhausted = false;
     const p = params(); mode = (p.q || p.until) ? "history" : "live";
     key = JSON.stringify(p) + (o.ctl.key ? o.ctl.key() : "");
     await older(true);
@@ -495,7 +502,9 @@ function makeFeed(o) {
   async function live() {
     if (mode !== "live" || o.ctl.paused.checked || loading) return;
     if (key === null) return reset();
-    const d = await getJSON(o.live(newest)); if (!d.rows.length) return;
+    const g = gen, d = await getJSON(o.live(newest)); if (g !== gen) return;
+    if (d.last < newest) return reset();      // el servicio se reinició y los ids volvieron atrás
+    if (!d.rows.length) return;
     for (const r of d.rows) { newest = Math.max(newest, r.seq); if (!o.accept || o.accept(r)) box.appendChild(o.render(r)); }
     while (box.childElementCount > 5000) box.removeChild(box.firstChild);
     if (o.ctl.auto.checked) box.scrollTop = box.scrollHeight;

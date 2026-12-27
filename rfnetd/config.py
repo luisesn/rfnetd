@@ -100,7 +100,9 @@ backups = 3
 # Días que se conservan logs y eventos (los mensajes APRS se guardan siempre)
 days = 30
 # Tope de líneas en bruto (tcpdump puede generar muchas)
-max_raw_rows = 400000
+max_raw_rows = 1000000
+# Guardar también lo que baja de APRS-IS ([ig>tx]); siempre queda en el fichero de log
+igate_raw = no
 
 [data]
 dir = /var/lib/rfnetd
