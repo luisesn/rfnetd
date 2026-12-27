@@ -38,6 +38,8 @@ class StatsTests(unittest.TestCase):
             self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS,EA1D-3*:!4100.00N/00300.00W>x")
             self.hub.ingest("direwolf", "[rx>ig] EA1AAA>APRS,EA1D-3*,qAR,N0CALL-5:!4100.00N/00300.00W>x")
         self.hub.ingest("direwolf", "[0L] N0CALL-5>APRS:>yo")
+        self.hub.ingest("direwolf", "[ig>tx] EA1ZZZ>APRS,TCPIP*:!4500.00N/00300.00W>solo de Internet")
+        self.hist.add_position(time.time(), "EA1BAD", {"lat": -40, "lon": 100, "dir": "rx"})     # GPS erróneo
         r = self.stats.report(24)
         last = r["buckets"][-1]
         self.assertEqual((len(r["buckets"]), last["rx"], last["gated"], last["tx"]), (24, 3, 3, 1))

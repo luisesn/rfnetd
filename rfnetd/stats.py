@@ -13,6 +13,8 @@ from . import aprs
 LEVEL_RE = re.compile(r"^(?:Digipeater )?(\S+?)(?: \(probably (\S+)\))? audio level = (\d+)\(")
 OVERHEAD = 0.4     # s de cabecera y cola (TXDELAY + TXTAIL) que se suponen en cada transmisión
 
+MAX_KM = 1500      # más lejos por radio no es creíble en VHF: posición errónea de la otra estación
+
 
 def parse_level(text):
     """(indicativo, nivel) de una línea «audio level» de Direwolf, o None."""
@@ -154,7 +156,7 @@ class Stats:
         if have:
             for r in self.history.radio_positions(start * 3600):
                 km = distance_km(self.lat, self.lon, r["lat"], r["lon"])
-                if r["key"] != self.me and (far is None or km > far["km"]):
+                if r["key"] != self.me and km <= MAX_KM and (far is None or km > far["km"]):
                     far = {"call": r["key"], "km": round(km, 1)}
         return {"now": now, "step": step, "buckets": list(buckets.values()), "low": self.low, "high": self.high,
                 "top": [{"call": c, "n": n} for c, n in sorted(top.items(), key=lambda x: -x[1])[:15]],
