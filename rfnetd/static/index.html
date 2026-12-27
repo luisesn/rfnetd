@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a246a">
 <title>Interface &lt;rfnetd&gt;</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
@@ -10,10 +11,10 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body { background: #008080; font-family: Tahoma, 'MS Sans Serif', Arial, sans-serif; font-size: 11px; color: #000;
-       display: flex; justify-content: center; padding: 12px; }
+       -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .wb-window { background: #d4d0c8; border: 2px solid; border-color: #fff #404040 #404040 #fff;
-             box-shadow: inset -1px -1px 0 #808080, 2px 2px 6px rgba(0,0,0,.5);
-             width: 1200px; max-width: 100%; height: calc(100vh - 24px); display: flex; flex-direction: column; }
+             box-shadow: inset -1px -1px 0 #808080; width: 100%; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+             padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .wb-titlebar { background: linear-gradient(90deg, #0a246a 0%, #3a6ea8 55%, #c2d7ef 100%); padding: 3px 4px 3px 6px;
                display: flex; align-items: center; user-select: none; gap: 4px; }
 .wb-titlebar-text { flex: 1; color: #fff; font-weight: bold; text-shadow: 1px 1px 2px rgba(0,0,0,.5);
@@ -66,10 +67,10 @@ button:disabled:active { border-color: #fff #808080 #808080 #fff; padding: 3px 8
 /* mapa */
 .sym { background-repeat: no-repeat; border-radius: 50%; } .sym.is { box-shadow: 0 0 0 2px #8e44ad; opacity: .75; } .sym.sel { box-shadow: 0 0 0 3px #0a246a; }
 .sym .ov { position: absolute; inset: 0; background-repeat: no-repeat; }
-.legend { background: #fff; padding: 4px 8px; border: 1px solid #888; line-height: 16px; } .legend i { display: inline-block; width: 26px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 6px; }
+.legend { background: #fff; padding: 4px 8px; border: 1px solid #888; line-height: 16px; } .legend summary { cursor: pointer; font-weight: bold; } .legend i { display: inline-block; width: 26px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 6px; }
 .arrow { font-size: 11px; line-height: 11px; text-align: center; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
 #map { flex: 1; min-width: 0; } .leaflet-container { font: 11px Tahoma, Arial, sans-serif; }
-#side { width: 270px; flex-shrink: 0; display: flex; flex-direction: column; }
+.side { width: clamp(250px, 20vw, 380px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; }
 #stlist { flex: 1; overflow: auto; }
 .st { padding: 3px 6px; border-bottom: 1px solid #e0ddd6; cursor: pointer; }
 .st:hover { background: #dde6f5; } .st.sel { background: #0a246a; color: #fff; } .st small { display: block; color: #666; } .st.sel small { color: #c8d4ee; }
@@ -80,8 +81,59 @@ button:disabled:active { border-color: #fff #808080 #808080 #fff; padding: 3px 8
 .logbox .packet { color: #003d99; }
 table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; } table.kv td:first-child { width: 190px; }
 #visualizer { width: 100%; height: 70px; display: block; background: #12202e; }
-.legend { color: #3498db; font-size: 10px; margin-bottom: 3px; }
-@media (max-width: 760px) { .pane.on { flex-direction: column; } #side { width: auto; height: 200px; } #map { min-height: 240px; } .lbl { width: 110px; } }
+.viz-title { color: #1a5fb4; font-size: 10px; margin-bottom: 3px; }
+/* pantallas anchas: los formularios se reparten en columnas en vez de dejar hueco */
+.scroll { width: 100%; overflow: auto; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 0 12px; align-items: start; }
+#d-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 2px 20px; }
+.field { min-width: 0; } .field .help { margin: 0 0 6px 8px; }
+.bubble { margin: 3px 0; padding: 3px 6px; border: 1px solid #c8c4bc; background: #f4f2ec; max-width: min(80%, 900px); width: fit-content; }
+.bubble.mine { margin-left: auto; background: #dde6f5; } .bubble.dim { opacity: .6; }
+.w-s { width: 120px !important; } .w-m { width: 170px !important; } select.w-s, select.w-m { min-width: 0; }
+.back { display: none; }
+#tx-text { flex: 1; min-width: 120px; }
+/* móvil (vertical u horizontal) y tableta estrecha: tamaños para el dedo */
+@media (max-width: 760px), (max-height: 480px) {
+  body { font-size: 14px; }
+  .wb-window { border: 0; box-shadow: none; }
+  .wb-titlebar { padding: 6px 8px; } .wb-titlebar-controls { display: none; }
+  .wb-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px 4px 0; }
+  .wb-tabs::-webkit-scrollbar { display: none; }
+  .wb-tab { flex-shrink: 0; padding: 9px 13px; bottom: 0; }
+  .wb-body { margin: 0; padding: 6px; border-width: 1px 0; }
+  .unit, .viz-title { font-size: 12px; }
+  /* 16px evita que iOS amplíe la página al enfocar un campo */
+  input[type=text], input[type=number], input[type=datetime-local], select { font-size: 16px; min-height: 38px; padding: 4px 6px; }
+  input[type=checkbox], input[type=radio] { width: 20px; height: 20px; vertical-align: middle; }
+  input[type=range] { flex: 1; width: auto; min-height: 34px; }
+  input[type=text] { width: auto; flex: 1 1 140px; min-width: 0; } input[type=number] { width: 96px; }
+  select { min-width: 0; max-width: 100%; flex: 0 1 auto; }
+  input.w-s { flex: 0 1 120px; }
+  button:not(.wb-titlebar-btn) { min-height: 38px; padding: 5px 12px; }
+  .row { min-height: 26px; gap: 8px; padding: 2px 0; } .row > label { min-height: 32px; display: inline-flex; align-items: center; gap: 5px; }
+  .lbl { width: 42%; } .field { border-bottom: 1px solid #bdb8b0; padding: 4px 0; } .field .lbl { width: 100%; } .field .help { margin-left: 0; }
+  .wb-group { padding: 12px 8px 8px; margin-top: 10px; }
+  .st { padding: 9px 8px; } .logbox { font-size: 12px; } .bubble { max-width: 92%; padding: 6px 8px; }
+  table.kv { width: 100%; } table.kv td { padding: 6px 8px 6px 0; word-break: break-word; } table.kv td:first-child { width: 42%; }
+}
+/* poco ancho: una columna */
+@media (max-width: 760px) {
+  /* mapa arriba, estaciones debajo */
+  #p-map.on { flex-direction: column; } #p-map .side { width: auto; height: 34%; } #map { min-height: 0; }
+  .leaflet-container { font-size: 13px; }
+  /* lista o detalle, no los dos a la vez */
+  .md .side { width: 100%; } .md > .detail { display: none; }
+  .md.open > .side { display: none; } .md.open > .detail { display: flex; }
+  .back { display: inline-block; min-width: 0; }
+  #tx-to { width: 100% !important; flex: 1 1 100%; } #tx-text { flex: 1 1 100%; }
+  /* barra de estado en dos líneas; la de procesos se desliza */
+  .wb-statusbar { flex-wrap: wrap; margin-top: 0; font-size: 12px; }
+  .wb-status-panel { min-width: 0; overflow-x: auto; text-overflow: clip; scrollbar-width: none; }
+  #sb-link { order: 1; } #sb-cnt { order: 2; flex: 1 0 100%; }
+  #toast { left: 12px; right: 12px; bottom: 70px; max-width: none; padding: 12px; }
+}
+/* móvil apaisado: poca altura, se recorta lo accesorio */
+@media (max-height: 480px) { .wb-titlebar, #sb-cnt { display: none; } #p-map.on { flex-direction: row; } #p-map .side { width: 230px; height: auto; } }
 </style>
 </head>
 <body>
@@ -102,7 +154,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     <!-- MAPA -->
     <div class="pane on" id="p-map">
       <div id="map" class="sunken"></div>
-      <div id="side">
+      <div class="side">
         <div class="row"><label><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
         <div class="row"><label><input type="checkbox" id="showis"> Estaciones solo de Internet</label></div>
         <div class="row"><b>Estaciones <span id="nst"></span></b></div>
@@ -111,23 +163,26 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div>
 
     <!-- RADIO -->
-    <div class="pane" id="p-radio"><div class="col" style="width:100%;max-width:560px">
+    <div class="pane" id="p-radio"><div class="scroll"><div class="cols">
+      <div class="wb-group"><span class="lg">Estado</span>
       <div class="row"><span class="lbl">Radio:</span><span class="wb-led" id="r-link"></span><span class="val" id="r-linktxt">---</span></div>
       <div class="row"><span class="lbl">Canal:</span><span class="val" id="r-ch">---</span></div>
       <div class="row"><span class="lbl">Frecuencia:</span><span class="val" id="r-freq">---</span></div>
       <div class="row"><span class="lbl">Señal (canal ocupado):</span><span class="wb-led" id="r-busy"></span><span id="r-busytxt">---</span></div>
       <div class="row"><span class="lbl">Squelch (función):</span><span class="wb-led" id="r-mon"></span><span id="r-montxt">---</span></div>
       <div class="row"><span class="lbl">Scan:</span><span class="wb-led" id="r-scan"></span><span id="r-scantxt">---</span></div>
-      <hr class="wb-sep">
+      </div>
+      <div class="wb-group"><span class="lg">Control</span>
       <div class="row"><span class="lbl">Canal:</span><select id="r-sel"></select><button id="r-set">Cambiar</button></div>
       <div class="row"><span class="lbl">Squelch:</span><button id="r-mon-on">Activar</button><button id="r-mon-off">Desactivar</button></div>
       <div class="row"><span class="lbl">Scan:</span><button id="r-scan-on">Activar</button><button id="r-scan-off">Desactivar</button></div>
       <div class="row msg" id="r-msg"></div>
       <div class="row unit">El estado de Squelch y Scan solo se conoce tras conmutarlos desde aquí (la radio no lo informa).</div>
-    </div></div>
+      </div>
+    </div></div></div>
 
     <!-- DIREWOLF -->
-    <div class="pane" id="p-dw"><div class="col" style="width:100%;overflow:auto">
+    <div class="pane" id="p-dw"><div class="scroll">
       <div class="wb-group"><span class="lg">Servicio Direwolf + red</span>
         <div class="row"><span class="lbl">Estado:</span><span class="wb-led" id="d-led"></span><span class="val" id="d-state">---</span>
           <span id="d-procs" class="unit"></span></div>
@@ -142,11 +197,11 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div></div>
 
     <!-- AUDIO -->
-    <div class="pane" id="p-audio"><div class="col" style="width:100%;max-width:560px">
+    <div class="pane" id="p-audio"><div class="scroll">
       <div class="row"><button id="a-play">Escuchar</button><button id="a-stop" disabled>Parar</button></div>
       <div class="row"><span class="lbl">Volumen:</span><input type="range" id="a-vol" min="0" max="1" step="0.01" value="0.7"><span class="unit" id="a-vollbl">70%</span></div>
       <hr class="wb-sep">
-      <div class="legend">&#9632; Nivel de audio</div>
+      <div class="viz-title">&#9632; Nivel de audio</div>
       <canvas id="visualizer" class="sunken"></canvas>
       <hr class="wb-sep">
       <div class="row"><span class="lbl">Estado:</span><span class="val" id="a-state">---</span></div>
@@ -157,23 +212,22 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div></div>
 
     <!-- RED -->
-    <div class="pane" id="p-net"><div class="col" style="width:100%"><table class="kv" id="n-table"></table></div></div>
+    <div class="pane" id="p-net"><div class="scroll"><table class="kv" id="n-table"></table></div></div>
 
     <!-- MENSAJES -->
-    <div class="pane" id="p-msgs">
-      <div id="side" class="col" style="width:250px">
-        <div class="row"><b>Conversaciones</b></div>
+    <div class="pane md" id="p-msgs">
+      <div class="side">
+        <div class="row"><b>Conversaciones</b><button id="msgall">Ver todos</button></div>
         <div class="sunken" id="convlist" style="flex:1;overflow:auto"></div>
       </div>
-      <div class="col grow" style="flex:1">
-        <div class="row"><b id="thread-title">Todos los mensajes</b>
-          <input type="text" id="msgq" placeholder="buscar en mensajes…" style="width:170px">
-          <label><input type="checkbox" id="msgme"> solo para mí</label><label><input type="checkbox" id="msgack"> ver ack</label><label title="Pitido y aviso cuando llega un mensaje para esta estación"><input type="checkbox" id="msgsound" checked> 🔔 aviso con sonido</label>
-          <button id="msgall">Ver todos</button></div>
+      <div class="col grow detail">
+        <div class="row"><button class="back" title="Volver a la lista">◀</button><b id="thread-title">Todos los mensajes</b>
+          <input type="text" id="msgq" placeholder="buscar en mensajes…" class="w-m">
+          <label><input type="checkbox" id="msgme"> solo para mí</label><label><input type="checkbox" id="msgack"> ver ack</label><label title="Pitido y aviso cuando llega un mensaje para esta estación"><input type="checkbox" id="msgsound" checked> 🔔 aviso con sonido</label></div>
         <div class="logbox sunken" id="msglog"></div>
         <div class="row" id="txbox" style="display:none">
-          <input type="text" id="tx-to" placeholder="Para (indicativo)" style="width:120px" maxlength="9" autocapitalize="characters">
-          <input type="text" id="tx-text" placeholder="mensaje APRS (sin acentos ni { | ~)" style="flex:1;min-width:120px" maxlength="67">
+          <input type="text" id="tx-to" placeholder="Para (indicativo)" class="w-s" maxlength="9" autocapitalize="characters">
+          <input type="text" id="tx-text" placeholder="mensaje APRS (sin acentos ni { | ~)" maxlength="67">
           <button id="tx-send">Enviar mensaje</button>
           <button id="tx-status" title="Envía el texto como estado (>)">Estado</button>
           <button id="tx-pos" title="Envía tu posición fija; el texto es el comentario">Posición</button>
@@ -184,17 +238,17 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div>
 
     <!-- SSID: estaciones agrupadas por indicativo base -->
-    <div class="pane" id="p-ssid">
-      <div class="col" style="width:300px;flex-shrink:0">
-        <div class="row"><input type="text" id="sq" placeholder="filtrar indicativo…" style="width:130px" autocapitalize="characters">
-          <select id="sssid" style="min-width:0;width:100px"><option value="">SSID: todos</option><option value="0">sin SSID</option></select></div>
-        <div class="row"><select id="swin" style="min-width:0;width:130px"><option value="0">todo el histórico</option><option value="3600">última hora</option><option value="86400">últimas 24 h</option><option value="604800">últimos 7 días</option></select>
-          <button id="sexp" style="min-width:0">＋</button><button id="scol" style="min-width:0">－</button></div>
+    <div class="pane md" id="p-ssid">
+      <div class="side">
+        <div class="row"><input type="text" id="sq" placeholder="filtrar indicativo…" class="w-s" autocapitalize="characters">
+          <select id="sssid" class="w-s"><option value="">SSID: todos</option><option value="0">sin SSID</option></select></div>
+        <div class="row"><select id="swin" class="w-m"><option value="0">todo el histórico</option><option value="3600">última hora</option><option value="86400">últimas 24 h</option><option value="604800">últimos 7 días</option></select>
+          <button id="sexp" style="min-width:0" title="Desplegar todos">+</button><button id="scol" style="min-width:0" title="Plegar todos">−</button></div>
         <div class="row unit" id="sinfo"></div>
         <div class="sunken" id="sgroups" style="flex:1;overflow:auto"></div>
       </div>
-      <div class="col grow" style="flex:1">
-        <div class="row"><b id="sd-title">Elige una estación</b>
+      <div class="col grow detail">
+        <div class="row"><button class="back" title="Volver a la lista">◀</button><b id="sd-title">Elige una estación</b>
           <button id="sd-map" disabled>Ver rastro en el mapa</button><button id="sd-clear">Quitar rastro</button></div>
         <div class="row"><label><input type="radio" name="sd" value="pos" checked> Posiciones</label>
           <label><input type="radio" name="sd" value="msg"> Mensajes</label>
@@ -256,6 +310,7 @@ document.querySelectorAll("#tabs .wb-tab").forEach(t => t.onclick = () => {
   tab = t.dataset.t;
   document.querySelectorAll("#tabs .wb-tab").forEach(x => x.classList.toggle("active", x === t));
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p-" + tab));
+  t.scrollIntoView({block: "nearest", inline: "center"});
   if (tab === "map") setTimeout(() => map.invalidateSize(), 50);
   if (tab === "dw") loadDw(true);
   if (tab === "events") evFeed.ensure();
@@ -264,6 +319,10 @@ document.querySelectorAll("#tabs .wb-tab").forEach(t => t.onclick = () => {
   if (tab === "ssid") pollSsids(true);
   tick();
 });
+
+// En móvil Mensajes y SSID muestran la lista o el detalle; en pantallas anchas la clase «open» no tiene efecto.
+const openDetail = (id, on) => $(id).classList.toggle("open", on);
+document.querySelectorAll(".md .back").forEach(b => b.onclick = () => openDetail(b.closest(".md").id, false));
 
 // ---- estado general ----
 let own = null, control = false, lastStatus = null;
@@ -346,12 +405,12 @@ async function loadDw(rebuild) {
     const f = $("d-form"); f.replaceChildren(); dwDirty = {};
     if (!d.managed) { f.appendChild(el("div", "unit", d.error || "Opciones no disponibles: indica [direwolf] base_conf y usa {conf} en cmd.")); }
     else for (const s of d.schema) {
-      const row = el("div", "row"); row.appendChild(el("span", "lbl", s.label));
+      const field = el("div", "field"), row = el("div", "row"); row.appendChild(el("span", "lbl", s.label)); field.appendChild(row);
       const inp = fieldInput(s, d.values[s.key]); if (s.depends) inp.dataset.dep = s.depends;
       row.appendChild(inp); if (s.default) row.appendChild(el("span", "unit", "por defecto: " + s.default));
       if (s.type === "bool" && s.available === false) row.appendChild(el("span", "unit", "no está en tu direwolf.conf"));
-      f.appendChild(row);
-      if (s.help) { const h = el("div", "unit", s.help); h.style.cssText = "margin:0 0 6px 8px;max-width:60em"; f.appendChild(h); }
+      if (s.help) field.appendChild(el("div", "unit help", s.help));
+      f.appendChild(field);
     }
     syncDeps();
     $("d-note").textContent = d.managed ? "Se aplican sobre una copia: tu direwolf.conf no se modifica y el passcode de APRS-IS no sale del equipo." : "";
@@ -472,8 +531,7 @@ function routeText(m, path) {
 }
 const delayText = s => s < 1 ? "<1s" : s < 60 ? Math.round(s) + "s" : Math.floor(s / 60) + "m" + String(Math.round(s % 60)).padStart(2, "0") + "s";
 function msgNode(m) {
-  const mine = me && m.src === me, d = el("div", "");
-  d.style.cssText = "margin:3px 0;padding:3px 6px;border:1px solid #c8c4bc;max-width:80%;" + (mine ? "margin-left:auto;background:#dde6f5;" : "background:#f4f2ec;") + (m.kind === "ack" || m.kind === "rej" ? "opacity:.6;" : "");
+  const mine = me && m.src === me, d = el("div", "bubble" + (mine ? " mine" : "") + (m.kind === "ack" || m.kind === "rej" ? " dim" : ""));
   const head = el("div", "t", new Date(m.ts * 1000).toLocaleString() + "  " + m.src + " → " + m.dest + (m.heard > 1 ? "  ×" + m.heard : "") + (m.gateway ? "  (IGate " + m.gateway + ")" : "") + (m.msgno ? "  #" + m.msgno : ""));
   d.append(head, el("div", "", m.kind === "ack" ? "✓ confirmado " + m.text.slice(3) : m.kind === "rej" ? "✗ rechazado " + m.text.slice(3) : m.text));
   if (m.kind !== "ack" && m.kind !== "rej") {
@@ -494,7 +552,7 @@ async function loadConvs() {
   for (const c of d.rows) {
     const r = el("div", "st" + (c.conv === conv ? " sel" : "")); r.dataset.conv = c.conv;
     r.append(el("b", "", peerLabel(c)), el("small", "", c.n + " msj · " + new Date(c.ts * 1000).toLocaleString()), el("small", "", c.last_text.slice(0, 60)));
-    r.onclick = () => selectConv(c.conv, peerLabel(c)); box.appendChild(r);
+    r.onclick = () => { openDetail("p-msgs", true); selectConv(c.conv, peerLabel(c)); }; box.appendChild(r);
   }
 }
 async function selectConv(c, title) {
@@ -546,7 +604,7 @@ function notifyMsg(m) {
   beep();
   const t = $("toast"); t.replaceChildren(el("b", "", "Mensaje de " + m.src), el("div", "", m.text.slice(0, 120)));
   t.style.display = "block"; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 20000);
-  t.onclick = () => { t.style.display = "none"; document.querySelector('#tabs [data-t="msgs"]').click(); selectConv(m.conv, m.src); };
+  t.onclick = () => { t.style.display = "none"; document.querySelector('#tabs [data-t="msgs"]').click(); openDetail("p-msgs", true); selectConv(m.conv, m.src); };
   try { if (window.Notification && Notification.permission === "granted" && document.hidden) new Notification("Mensaje APRS de " + m.src, {body: m.text}); } catch (e) {}
 }
 async function pollMine() {
@@ -608,11 +666,12 @@ async function liveMsgs() {
 $("msglog").addEventListener("scroll", () => { if ($("msglog").scrollTop < 80) olderMsgs(false); });
 let msgTimer = null; const msgRefresh = () => { clearTimeout(msgTimer); msgTimer = setTimeout(() => selectConv(conv, $("thread-title").textContent), 350); };
 ["msgq", "msgme", "msgack"].forEach(i => $(i).addEventListener("input", msgRefresh));
-$("msgall").onclick = () => selectConv("", "Todos los mensajes");
+$("msgall").onclick = () => { openDetail("p-msgs", true); selectConv("", "Todos los mensajes"); };
 
 // ---- mapa ----
 const map = L.map("map").setView([40, -3.7], 5);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18, attribution: "© OpenStreetMap contributors"}).addTo(map);
+if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe($("map"));   // giro del móvil, barra del navegador…
 const markers = {}, routeLayer = L.layerGroup().addTo(map), trackLayer = L.layerGroup().addTo(map);
 let ownMarker = null, selected = null, stations = {};
 function drawOwn() {
@@ -692,7 +751,7 @@ function symIcon(s, sel) {
 }
 const legend = L.control({position: "bottomright"});
 legend.onAdd = () => {
-  const d = el("div", "legend");
+  const d = el("details", "legend"); d.open = innerWidth > 760 && innerHeight > 480; d.appendChild(el("summary", "", "Leyenda")); L.DomEvent.disableClickPropagation(d);
   for (const [c, dash, txt] of [[C_RF, "solid", "Radio (flecha: sentido de llegada)"], [C_IS, "dotted", "Internet (APRS-IS / IGate)"], ["#999", "dashed", "Hay digis sin posición"]]) {
     const row = el("div"); const i = el("i"); i.style.borderTopColor = c; i.style.borderTopStyle = dash; row.append(i, txt); d.appendChild(row);
   }
@@ -766,7 +825,7 @@ async function pollSsids(force) {
   box.scrollTop = top;
 }
 function selectSsid(sel) {
-  ssidSel = sel; ssidSig = "";
+  ssidSel = sel; ssidSig = ""; openDetail("p-ssid", true);
   $("sd-title").textContent = sel.call ? sel.call : sel.base + " (todos los SSID)";
   $("sd-map").disabled = false;
   sdReset(); pollSsids(true);
