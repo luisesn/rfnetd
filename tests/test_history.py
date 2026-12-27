@@ -62,10 +62,11 @@ class HistoryTests(unittest.TestCase):
     def test_replay_logs_rebuilds_stations_correctly(self):
         d = os.path.join(self.tmp, "logs")
         os.makedirs(d, exist_ok=True)
+        day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))   # dentro de [history] days
         with open(os.path.join(d, "direwolf.log"), "w") as f:
-            f.write("2026-11-01 18:05:42,004 [0.2] EA1DGP-3>APDW15,WIDE1-1,WIDE2-1:}EA1DGP-3>APDW15,TCPIP,EA1DGP-3*:!/8TNuMR(4#  !IGATE\n")
-            f.write("2026-11-01 18:05:42,056 [0H] EA1DGP-3>APDW15,N0CALL-5*,WIDE2-1:}EA1DGP-3>APDW15,TCPIP,EA1DGP-3*:!/8TNuMR(4#  !IGATE\n")
-            f.write("2026-11-01 18:07:19,875 [0.2] EA1DGP-3>APDW15,WIDE1-1,WIDE2-1:}EB1XYZ-11>APLRG1,TCPIP,EA1DGP-3*:!L8WO>MH%^_  G.../...g...t358h00b-148-4DIGI/IGATE/METEO LoRa\n")
+            f.write(day + " 18:05:42,004 [0.2] EA1DGP-3>APDW15,WIDE1-1,WIDE2-1:}EA1DGP-3>APDW15,TCPIP,EA1DGP-3*:!/8TNuMR(4#  !IGATE\n")
+            f.write(day + " 18:05:42,056 [0H] EA1DGP-3>APDW15,N0CALL-5*,WIDE2-1:}EA1DGP-3>APDW15,TCPIP,EA1DGP-3*:!/8TNuMR(4#  !IGATE\n")
+            f.write(day + " 18:07:19,875 [0.2] EA1DGP-3>APDW15,WIDE1-1,WIDE2-1:}EB1XYZ-11>APLRG1,TCPIP,EA1DGP-3*:!L8WO>MH%^_  G.../...g...t358h00b-148-4DIGI/IGATE/METEO LoRa\n")
             f.write("linea sin fecha\n")
         n = import_logs(self.hub, self.cfg, ("direwolf",))
         self.assertEqual(n, 3)
@@ -79,6 +80,16 @@ class HistoryTests(unittest.TestCase):
         self.assertLess(ev[0]["ts"], ev[-1]["ts"])
         self.assertEqual(st["EA1DGP-3"]["count"], 1)  # la copia [0H] no cuenta dos veces
         self.assertTrue(ev[1]["text"].startswith("Digipeado"))
+
+    def test_gated_copy_is_not_another_reception(self):
+        for tag in ("[0.3]", "[rx>ig]"):
+            self.hub.ingest("direwolf", tag + " EA1AAA>APRS,EA1D*::EA1BBB   :hola{1")
+            self.hub.ingest("direwolf", tag + " EA1CCC>APRS:!4000.00N/00300.00W>coche")
+        self.assertEqual(self.hist.messages()[0]["heard"], 1)
+        self.assertEqual((self.hub.counters["aprs_rx"], self.hub.counters["aprs_ig"], self.hub.counters["aprs_gated"]), (2, 0, 2))
+        s = {x["call"]: x for x in self.store.snapshot()}["EA1CCC"]
+        self.assertEqual((s["dir"], s["count"]), ("rx", 1))
+        self.assertEqual(len(self.hist.raw("direwolf")), 4)   # en el log en bruto sí queda
 
     def test_prune_by_age(self):
         old = time.time() - 40 * 86400

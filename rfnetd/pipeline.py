@@ -27,7 +27,7 @@ class Hub:
         self.raw_id, self.event_id = history.max_ids()
         self.ptt_problem = None   # texto si el puerto del PTT de Direwolf está roto (lo pone el Supervisor)
         self.tx = None   # Transmitter, se asigna desde __main__
-        self.counters = {"aprs_rx": 0, "aprs_ig": 0, "aprs_tx": 0, "ip_packets": 0, "last_aprs": None, "last_rf_rx": None}
+        self.counters = {"aprs_rx": 0, "aprs_ig": 0, "aprs_tx": 0, "aprs_gated": 0, "ip_packets": 0, "last_aprs": None, "last_rf_rx": None}
         self.files = {}
         self._open_files()
 
@@ -97,6 +97,11 @@ class Hub:
     def _direwolf(self, text, ts, replay):
         pkt = aprs.parse_line(text)
         if pkt:
+            if pkt["dir"] == "gated":     # ya se contó y guardó al recibirlo por radio
+                if not replay:
+                    with self.lock:
+                        self.counters["aprs_gated"] += 1
+                return
             if not replay and pkt["dir"] != "digi":
                 with self.lock:
                     self.counters[{"tx": "aprs_tx", "ig": "aprs_ig"}.get(pkt["dir"], "aprs_rx")] += 1

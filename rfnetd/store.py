@@ -6,6 +6,8 @@ import time
 
 from .aprs import symbol_name
 
+RF_ROUTE_HOLD = 3600   # s que se conserva la ruta de radio frente a copias de Internet
+
 
 class StationStore:
     def __init__(self, path, max_age_hours=48, track_points=50):
@@ -38,12 +40,16 @@ class StationStore:
             st = self.stations.setdefault(key, {"call": key, "count": 0, "track": []})
             st["count"] += 1
             st["last_heard"] = now
-            st["via"] = pkt.get("gateway") or pkt["src"]
-            st["gateway"] = pkt.get("gateway")
-            st["via_internet"] = bool(pkt.get("via_internet"))
-            st["path"] = pkt["path"]
-            st["route"] = [pkt["src"]] + list(pkt["digis"])
-            st["dir"] = pkt["dir"]
+            if pkt["dir"] == "rx":
+                st["rf_last"] = now
+            # Si la oímos por radio hace poco, la copia que llega por APRS-IS no pisa la ruta de radio
+            if pkt["dir"] != "ig" or now - st.get("rf_last", 0) > RF_ROUTE_HOLD:
+                st["via"] = pkt.get("gateway") or pkt["src"]
+                st["gateway"] = pkt.get("gateway")
+                st["via_internet"] = bool(pkt.get("via_internet"))
+                st["path"] = pkt["path"]
+                st["route"] = [pkt["src"]] + list(pkt["digis"])
+                st["dir"] = pkt["dir"]
             k = "ig_count" if pkt["dir"] == "ig" else "rf_count"
             st[k] = st.get(k, 0) + 1
             if pkt.get("type") == "status":

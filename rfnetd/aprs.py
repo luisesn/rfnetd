@@ -197,7 +197,9 @@ def parse_line(line):
         return None
     dest, path, digis = path_info(m["rest"])
     tag = m["tag"]
-    if "ig" in tag.lower():
+    if tag.lower().startswith("rx>"):
+        direction = "gated"   # [rx>ig]: copia que subimos a APRS-IS de algo ya registrado al oírlo por radio
+    elif "ig" in tag.lower():
         direction = "ig"
     elif tag.endswith("L"):
         direction = "tx"      # transmitido por nosotros (baliza, mensaje propio)

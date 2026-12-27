@@ -25,6 +25,17 @@ class StoreOriginTests(unittest.TestCase):
             self.assertEqual((s["EA1XYZ"]["rf_count"], s["EA1XYZ"].get("ig_count", 0)), (1, 0))
             self.assertEqual((s["EA1XYZ"]["table"], s["EA1XYZ"]["symbol"]), ("/", ">"))
 
+    def test_internet_copy_keeps_recent_radio_route(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = StationStore(os.path.join(d, "s.json"))
+            ig = pkt("[ig>tx] EA1XYZ>APRS,TCPIP*,qAC,T2X:!4000.00N/00300.00W>coche")
+            st.update(pkt("[0.3] EA1XYZ>APRS,EA1DGP-3*:!4000.00N/00300.00W>coche"), 10000)
+            st.update(ig, 10060)
+            s = st.snapshot()[0]
+            self.assertEqual((s["dir"], s["route"], s["last_heard"]), ("rx", ["EA1XYZ", "EA1DGP-3"], 10060))
+            st.update(ig, 10000 + 7200)
+            self.assertEqual(st.snapshot()[0]["dir"], "ig")
+
 
 if __name__ == "__main__":
     unittest.main()

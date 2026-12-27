@@ -93,6 +93,7 @@ class ParseTests(unittest.TestCase):
     def test_direction(self):
         self.assertEqual(aprs.parse_line("[0L] N0CALL-5>APDW16:>x")["dir"], "tx")
         self.assertEqual(aprs.parse_line("[ig>tx] A>B:>x")["dir"], "ig")
+        self.assertEqual(aprs.parse_line("[rx>ig] A>B,qAR,C:>x")["dir"], "gated")
 
     def test_non_packet_line(self):
         self.assertIsNone(aprs.parse_line("Audio level = 45(21/12)"))

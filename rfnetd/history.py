@@ -116,7 +116,7 @@ class History:
         n = 0
         for ts, text in rows:
             pkt = parse_line(text)
-            if pkt and "lat" in pkt and pkt["dir"] not in ("tx", "digi"):
+            if pkt and "lat" in pkt and pkt["dir"] not in ("tx", "digi", "gated"):
                 self.add_position(ts, pkt.get("name") or pkt["src"], pkt)
                 n += 1
         with self.lock:

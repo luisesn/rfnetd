@@ -341,7 +341,7 @@ async function pollStatus() {
     if (s.rx_silence > 600) mk("RX", null, ": " + ago(s.rx_silence) + " sin tramas");
     mk("radio", s.radio.enabled ? s.radio.connected : null);
     const c = s.counters;
-    $("sb-cnt").textContent = `APRS radio ${c.aprs_rx} · Internet ${c.aprs_ig || 0} · tx ${c.aprs_tx} · IP ${c.ip_packets}` + (c.last_aprs ? ` · último APRS hace ${ago(s.now - c.last_aprs)}` : "");
+    $("sb-cnt").textContent = `APRS radio ${c.aprs_rx} · Internet ${c.aprs_ig || 0} · subidos ${c.aprs_gated || 0} · tx ${c.aprs_tx} · IP ${c.ip_packets}` + (c.last_aprs ? ` · último APRS hace ${ago(s.now - c.last_aprs)}` : "");
     $("sb-link").textContent = control ? "link ok" : "solo lectura"; $("sb-link").className = "wb-status-right" + (control ? "" : " bad");
     const a = s.audio; $("a-state").textContent = a.running ? "capturando" : "en espera"; $("a-dev").textContent = a.device; $("a-n").textContent = a.listeners;
     $("a-play").disabled = !control || !a.enabled || !!audioEl;
