@@ -29,7 +29,7 @@ def main():
     store = StationStore(os.path.join(data_dir, "stations.json"),
                          cfg.int("data", "max_age_hours"), cfg.int("data", "track_points"))
     history = History(os.path.join(data_dir, "history.db"), cfg.int("history", "days"),
-                      cfg.int("history", "max_raw_rows"))
+                      cfg.int("history", "max_raw_rows"), cfg.int("history", "internet_days"), cfg.get("station", "callsign"))
     first_run = history.empty()
     n = history.backfill_positions(aprs.parse_line)
     hub = Hub(cfg, store, history)
@@ -57,17 +57,22 @@ def main():
             k += 1
             if k % 60 == 0:
                 history.prune()
+                history.prune_internet()
 
     def backfill():
-        rows = stats.backfill()
+        rows = 0 if first_run else stats.backfill()
         if rows:
             hub.log("Estadísticas: calculadas a partir de %d registros ya guardados" % rows)
+        history.mark_objects(aprs.parse_line)
+        n = history.prune_internet()          # después de lo anterior, que lee el log guardado
+        if any(n.values()):
+            hub.log("Limpieza de lo recibido por Internet hace más de %d días: %d posiciones, %d mensajes y %d líneas de log" % (
+                history.internet_days, n["positions"], n["messages"], n["raw"]))
 
     threading.Thread(target=saver, daemon=True).start()
     if first_run:
         history.skip_backfill_hourly()      # import_logs ya ha pasado por las estadísticas
-    else:
-        threading.Thread(target=backfill, daemon=True).start()
+    threading.Thread(target=backfill, daemon=True).start()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
 

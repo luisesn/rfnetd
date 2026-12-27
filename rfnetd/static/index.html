@@ -71,6 +71,7 @@ button:disabled:active { border-color: #fff #808080 #808080 #fff; padding: 3px 8
 .arrow { font-size: 11px; line-height: 11px; text-align: center; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
 #map { flex: 1; min-width: 0; } .leaflet-container { font: 11px Tahoma, Arial, sans-serif; }
 .side { width: clamp(250px, 20vw, 380px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; }
+.side .far, .side.isfar .live { display: none; } .side.isfar .row.far { display: flex; } .side.isfar span.far { display: inline; }
 #stlist { flex: 1; overflow: auto; }
 .st { padding: 3px 6px; border-bottom: 1px solid #e0ddd6; cursor: pointer; }
 .st:hover { background: #dde6f5; } .st.sel { background: #0a246a; color: #fff; } .st small { display: block; color: #666; } .st.sel small { color: #c8d4ee; }
@@ -169,9 +170,10 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     <div class="pane on" id="p-map">
       <div id="map" class="sunken"></div>
       <div class="side">
-        <div class="row"><label><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
-        <div class="row"><label><input type="checkbox" id="showis"> Estaciones solo de Internet</label></div>
-        <div class="row"><b>Estaciones <span id="nst"></span></b><select id="stsort" class="w-s" title="Orden"><option value="t">recientes</option><option value="d">más cercanas</option><option value="f">más lejanas</option></select></div>
+        <div class="row"><select id="mapmode" title="Qué se ve en el mapa"><option value="live">En vivo</option><option value="far">Histórico solo radio</option></select><label><input type="checkbox" id="allroutes"> Rutas de todas</label></div>
+        <div class="row live"><label><input type="checkbox" id="showis"> Estaciones solo de Internet</label></div>
+        <div class="row far"><select id="farhours" class="w-s" title="Periodo"><option value="24">24 horas</option><option value="168">7 días</option><option value="720" selected>30 días</option></select><label title="Sin pasar por ningún digipeater"><input type="checkbox" id="fardirect"> Solo directas</label></div>
+        <div class="row"><b><span class="live">Estaciones</span><span class="far">Más lejanas</span> <span id="nst"></span></b><select id="stsort" class="w-s live" title="Orden"><option value="t">recientes</option><option value="d">más cercanas</option><option value="f">más lejanas</option></select></div>
         <div class="sunken" id="stlist"></div>
       </div>
     </div>
@@ -784,7 +786,7 @@ function popupFor(s) {
 const isOnly = s => !s.rf_count && s.dir === "ig";   // solo oída por Internet (APRS-IS)
 const C_RF = "#1a5fb4", C_IS = "#8e44ad";
 // Tramos de la ruta de s: [{a, b, kind: "rf"|"is", gap, last}]. Los digis sin posición se saltan y el tramo se marca «gap».
-function routeSegments(s) {
+function routeSegments(s, at = c => { const st = stations[c]; return st && st.lat !== undefined ? [st.lat, st.lon] : null; }) {
   const nodes = [[s.lat, s.lon]];
   let gap = false;
   const segs = [];
@@ -796,7 +798,7 @@ function routeSegments(s) {
   };
   if (s.dir === "ig") { if (own) segs.push({a: prev, b: [own.lat, own.lon], kind: "is", gap: false, last: true}); return segs; }
   let g = false;
-  for (const c of hops) { const st = stations[c]; if (st && st.lat !== undefined) { push([st.lat, st.lon], g, false); g = false; } else g = true; }
+  for (const c of hops) { const p = at(c); if (p) { push(p, g, false); g = false; } else g = true; }
   if (own) push([own.lat, own.lon], g, true);
   return segs;
 }
@@ -809,11 +811,11 @@ function arrowAt(a, b, color) {
 }
 function drawRoutes() {
   routeLayer.clearLayers(); trackLayer.clearLayers();
-  const list = $("allroutes").checked ? Object.values(stations) : (selected && stations[selected] ? [stations[selected]] : []);
+  const all = far ? far.by : stations, list = $("allroutes").checked ? Object.values(all) : (selected && all[selected] ? [all[selected]] : []);
   for (const s of list) {
     if (s.lat === undefined || (isOnly(s) && !$("showis").checked && s.call !== selected)) continue;
-    const sel = s.call === selected, age = Date.now() / 1000 - s.last_heard > 3600 ? .5 : 1;
-    for (const g of routeSegments(s)) {
+    const sel = s.call === selected, age = !far && Date.now() / 1000 - s.last_heard > 3600 ? .5 : 1;
+    for (const g of far ? routeSegments(s, c => far.digis[c]) : routeSegments(s)) {
       const is = g.kind === "is", color = is ? C_IS : C_RF;
       const o = {color, weight: (g.last ? 3.5 : 2) * (sel ? 1.3 : 1) * (is ? .8 : 1), opacity: (sel ? .95 : .55) * age * (g.gap ? .5 : 1),
                  dashArray: is ? "2 7" : g.gap ? "4 8" : null, lineCap: "round"};
@@ -821,7 +823,7 @@ function drawRoutes() {
       const ar = arrowAt(g.a, g.b, color); if (ar && (sel || list.length < 8)) ar.setOpacity(o.opacity).addTo(routeLayer);
     }
   }
-  const s = stations[selected];
+  const s = far ? null : stations[selected];
   if (s && s.track && s.track.length > 1) L.polyline(s.track.map(p => [p[0], p[1]]), {color: "#d9822b", weight: 2}).addTo(trackLayer);
 }
 // Iconos APRS: hojas de aprs.fi (16 columnas × 6 filas de 24 px; la 2 son los caracteres de overlay)
@@ -855,8 +857,51 @@ legend.addTo(map);
 function select(call, pan) {
   selected = call; drawRoutes();
   document.querySelectorAll(".st").forEach(n => n.classList.toggle("sel", n.dataset.call === call));
-  const s = stations[call]; if (pan && s && s.lat !== undefined) map.panTo([s.lat, s.lon]);
+  const s = (far ? far.by : stations)[call]; if (!s || s.lat === undefined) return;
+  if (far) { for (const [c, m] of Object.entries(far.marks)) { m.setIcon(symIcon(far.by[c], c === call)); m.setZIndexOffset(c === call ? 1000 : 0); } if (pan && own) return map.fitBounds([[s.lat, s.lon], [own.lat, own.lon]], {padding: [40, 40]}); }
+  if (pan) map.panTo([s.lat, s.lon]);
 }
+// Histórico solo radio: cada estación en su posición más lejana, de más a menos distancia. No incluye lo que un IGate trae de Internet.
+let far = null, farGen = 0, farAt = 0;
+const farLayer = L.layerGroup().addTo(map);
+const farWhen = ts => new Date(ts * 1000).toLocaleString([], {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+function farPopup(s) {
+  const d = el("div"); d.append(el("b", "", s.call));
+  for (const l of [`a ${kmText(s.km)}, rumbo ${Math.round(bearing(s))}°`, `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`, s.comment && s.comment.trim() ? "«" + s.comment.trim() + "»" : null,
+    "oída allí por última vez: " + new Date(s.ts * 1000).toLocaleString(), num(s.n) + (s.n === 1 ? " posición recibida" : " posiciones recibidas") + " por radio en el periodo",
+    s.direct ? "recibida directamente, sin digipeaters" : "ruta: " + s.route.join(" → ") + " → " + (own ? own.callsign : "aquí")].filter(Boolean)) d.append(el("div", "", l));
+  return d;
+}
+async function loadFar(fit) {
+  const gen = ++farGen; farAt = Date.now();
+  if (fit) $("nst").textContent = "cargando…";
+  let d; try { d = await getJSON("/api/far?" + qs({hours: $("farhours").value, direct: $("fardirect").checked ? "1" : ""})); }
+  catch (e) { if (gen === farGen) $("nst").textContent = "(error al cargar)"; return; }
+  if (gen !== farGen) return;           // se cambió de vista o de periodo mientras cargaba
+  const open = far && Object.values(far.marks).some(m => m.isPopupOpen()); if (open && !fit) return;
+  far = {by: {}, digis: d.digis, marks: {}}; farLayer.clearLayers();
+  const box = $("stlist"), top = fit ? 0 : box.scrollTop; box.replaceChildren(); $("nst").textContent = "(" + d.rows.length + ")";
+  for (const s of d.rows) {
+    s.table = s.sym[0]; s.symbol = s.sym.slice(1); s.route = [s.call, ...s.digis]; s.dir = "rx"; s.rf_count = s.n; far.by[s.call] = s;
+    const r = el("div", "st" + (s.call === selected ? " sel" : "")); r.dataset.call = s.call;
+    r.append(el("b", "", s.call), " " + whereText(s), el("small", "", farWhen(s.ts) + " · " + (s.direct ? "directa" : "vía " + (s.digis.join(" → ") || "digi sin identificar"))));
+    r.onclick = () => select(s.call, true); box.appendChild(r);
+    const m = far.marks[s.call] = L.marker([s.lat, s.lon], {icon: symIcon(s, s.call === selected)}).addTo(farLayer);
+    m.bindTooltip(s.call + " · " + whereText(s)); m.bindPopup(() => farPopup(s)); m.on("click", () => select(s.call, false));
+  }
+  if (!d.rows.length) box.append(el("div", "st", "Ninguna estación en este periodo"));
+  box.scrollTop = top; drawRoutes();
+  if (fit && d.rows.length) map.fitBounds(d.rows.map(s => [s.lat, s.lon]).concat(own ? [[own.lat, own.lon]] : []), {padding: [30, 30]});
+}
+function setMapMode() {
+  const on = $("mapmode").value === "far"; $("p-map").querySelector(".side").classList.toggle("isfar", on);
+  farGen++; farLayer.clearLayers(); $("stlist").replaceChildren(); $("stlist").scrollTop = 0; selected = null;
+  far = on ? {by: {}, digis: {}, marks: {}} : null;
+  if (on) { for (const c of Object.keys(markers)) { markers[c].remove(); delete markers[c]; } drawRoutes(); loadFar(true); }
+  else { pollStations(true); if (own) map.setView([own.lat, own.lon], 9); }
+}
+$("mapmode").value = "live"; $("mapmode").onchange = setMapMode;
+$("farhours").onchange = $("fardirect").onchange = () => loadFar(true);
 // Solo se piden los cambios; la lista y el mapa se redibujan si hay novedades o cada 15 s (para «hace …»).
 let stBoot = "", stSeq = 0, stDrawn = 0;
 async function pollStations(force) {
@@ -864,6 +909,7 @@ async function pollStations(force) {
   if (d.full) stations = {};
   for (const s of d.stations) stations[s.call] = s;
   stBoot = d.boot; stSeq = d.seq;
+  if (far) { if (tab === "map" && Date.now() - farAt > 120000) loadFar(false); return; }
   if (!force && !d.full && !d.stations.length && Date.now() - stDrawn < 15000) return;
   stDrawn = Date.now();
   for (const c of Object.keys(stations)) if (d.now - stations[c].last_heard > d.max_age) delete stations[c];

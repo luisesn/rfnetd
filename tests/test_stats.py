@@ -51,6 +51,26 @@ class StatsTests(unittest.TestCase):
         for hours in (168, 720):
             self.assertEqual(sum(b["rx"] for b in self.stats.report(hours)["buckets"]), 3)
 
+    def test_farthest_by_radio(self):
+        t = time.time() - 90000
+        for i, ln in enumerate((
+                "[0.3] EA1AAA-9>APRS,EA1D-3*,WIDE2-1:!4100.00N/00300.00W>cerca",
+                "[0.3] EA1AAA-9>APRS,EA1D-3*,WIDE2-1:!4300.00N/00300.00W>lejos",          # creíble: tres horas después
+                "[0.3] EA1BBB>APRS,WIDE2-1:!4200.00N/00300.00W>directa",
+                "[0.3] EA1D-3>APRS:!4030.00N/00300.00W#digi",
+                "[ig>tx] EA1NET>APRS,TCPIP*:!4500.00N/00300.00W>solo de Internet",
+                "[0.3] EA1GW>APRS:}EA1TER>APRS,TCPIP,EA1GW*:!4500.00N/00300.00W>traída por un IGate",
+                "[0.3] EA1D-3>APRS:;ED1OBJ   *111111z4500.00N/00300.00Wrobjeto",
+                "[0.3] F1ABC/R>APRS:!4500.00N/00300.00Wrnombre libre")):
+            self.hub.ingest("direwolf", ln, ts=t + i * 10800)
+        self.hist.add_position(t + 11000, "EA1AAA-9", {"src": "EA1AAA-9", "lat": 48, "lon": -3, "dir": "rx"})   # 550 km en 3 min
+        d = self.stats.far_report(48)
+        self.assertEqual([(r["call"], round(r["km"]), r["direct"], r["digis"], r["n"]) for r in d["rows"]],
+                         [("EA1AAA-9", 334, False, ["EA1D-3"], 3), ("EA1BBB", 222, True, [], 1), ("EA1D-3", 56, True, [], 1)])
+        self.assertEqual(list(d["digis"]), ["EA1D-3"])
+        self.assertEqual([r["call"] for r in self.stats.far_report(48, True)["rows"]], ["EA1BBB", "EA1D-3"])
+        self.assertEqual(self.stats.far_report(1)["rows"], [])
+
     def test_level_warning_once_a_day(self):
         now = time.time()
         warns = [self.stats.level("EA1AAA", 4, now + i) for i in range(40)]

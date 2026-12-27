@@ -77,6 +77,43 @@ class HistoryPositionTests(unittest.TestCase):
         pos, _, _ = self.h.station_summaries()
         self.assertEqual(pos["EA1AAA-9"][0], 3)
 
+    def test_radio_copy_is_kept_after_the_internet_one(self):
+        t = time.time()
+        self.h.add_position(t, "EA1AAA-9", self.pkt("EA1AAA-9", 40.0, -3.0, dir="ig"))
+        self.h.add_position(t + 5, "EA1AAA-9", self.pkt("EA1AAA-9", 40.0, -3.0))
+        self.assertEqual([r["dir"] for r in self.h.positions(key="EA1AAA-9")], ["rx", "ig"])
+
+    def test_internet_history_is_shorter(self):
+        self.h.me = "EA1ZZZ-5"
+        new, old = time.time() - 6 * 86400, time.time() - 8 * 86400
+        for i, t in enumerate((new, old)):
+            self.h.add_position(t, "EA1NET", self.pkt("EA1NET", 40.0 + i, -3.0, dir="ig"))
+            self.h.add_position(t, "EA1RF", self.pkt("EA1RF", 40.0 + i, -3.0))
+            self.h.add_raw(10 * i + 1, t, "direwolf", "[ig>tx] EA1NET>APRS,TCPIP*:>x")
+            self.h.add_raw(10 * i + 2, t, "direwolf", "[0.3] EA1RF>APRS:>x\n[rx>ig] EA1RF>APRS,qAR,X:>x")
+        msg = lambda t, src, to, path, **k: self.h.add_message(t, dict({"src": src, "to": to, "text": "hola", "dir": "ig", "path": path}, **k))
+        msg(new, "EA1NEW", "EA1BBB", ["TCPIP*"]); msg(old, "EA1OLD", "EA1BBB", ["TCPIP*"])
+        msg(old, "EA1OLD", "EA1ZZZ-5", ["TCPIP*"])                                             # para esta estación
+        msg(old, "EA1DUP", "EA1BBB", ["TCPIP*"]); msg(old + 5, "EA1DUP", "EA1BBB", ["EA1D-3*"], dir="rx")   # también por radio
+        msg(old, "EA1TWO", "EA1BBB", ["TCPIP*"]); msg(old + 5, "EA1TWO", "EA1BBB", ["WIDE1-1", "qAR", "X"])
+        self.h.flush()
+        self.assertEqual(self.h.prune_internet(), {"raw": 1, "positions": 1, "messages": 2})
+        self.assertEqual(len(self.h.positions(key="EA1NET")), 1)
+        self.assertEqual(len(self.h.positions(key="EA1RF")), 2)
+        self.assertEqual([r["seq"] for r in self.h.raw("direwolf")], [1, 2, 12])
+        self.assertEqual(sorted(m["src"] for m in self.h.messages()), ["EA1DUP", "EA1NEW", "EA1OLD"])
+        self.assertEqual(self.h.prune_internet(), {"raw": 0, "positions": 0, "messages": 0})
+
+    def test_old_objects_are_marked(self):
+        t = time.time()
+        for key in ("ED1OBJ", "EA1AAA"):
+            self.h.add_position(t, key, self.pkt(key, 40.0, -3.0))
+        self.h.add_raw(1, t, "direwolf", "[0.3] EA1D-3>APRS:;ED1OBJ   *111111z4000.00N/00300.00Wrx")
+        self.h.flush(); self.h.db.execute("PRAGMA user_version = 2")
+        self.assertEqual(self.h.mark_objects(aprs.parse_line), 1)
+        self.assertEqual([r["key"] for r in self.h.radio_positions(0)], ["EA1AAA"])
+        self.assertEqual(self.h.mark_objects(aprs.parse_line), 0)
+
     def test_messages_by_peer_and_base(self):
         t = time.time()
         for i, (s, d) in enumerate([("EA1AAA-9", "EA1ZZZ-5"), ("EA1ZZZ-5", "EA1AAA-9"), ("EA1AAA", "EA1ZZZ-5"),

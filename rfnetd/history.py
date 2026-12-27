@@ -28,6 +28,7 @@ CREATE INDEX IF NOT EXISTS pos_key_ts ON positions(key, ts);
 CREATE TABLE IF NOT EXISTS hourly(hour INTEGER, kind TEXT, key TEXT, n INTEGER, total REAL, lo REAL, hi REAL,
   PRIMARY KEY(hour, kind, key)) WITHOUT ROWID;
 """
+INTERNET_RE = re.compile(r"^(TCPIP|TCPXX|qA)", re.I)      # elementos de ruta que solo aparecen en paquetes de APRS-IS
 BULLETIN_RE = re.compile(r"^(BLN|NWS|SKY|CWA|BOM|ANN)", re.I)
 LOG_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d{3} (.*)$")
 
@@ -41,9 +42,10 @@ def _like(q):
 
 
 class History:
-    def __init__(self, path, days=30, max_raw_rows=1000000):
+    def __init__(self, path, days=30, max_raw_rows=1000000, internet_days=7, me=""):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.days, self.max_raw_rows = days, max_raw_rows
+        self.internet_days, self.me = min(internet_days, days), me.upper()
         self.ro_uri = "file:%s?mode=ro" % quote(os.path.abspath(path))
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -53,12 +55,14 @@ class History:
         for name, ddl in (("status", "TEXT"), ("tries", "INTEGER"), ("copies", "TEXT"), ("stages", "TEXT")):   # envíos propios: pending/sent/acked/rejected/failed
             if name not in cols:
                 self.db.execute("ALTER TABLE messages ADD COLUMN %s %s" % (name, ddl))
+        if "origin" not in {r[1] for r in self.db.execute("PRAGMA table_info(positions)")}:
+            self.db.execute("ALTER TABLE positions ADD COLUMN origin TEXT")     # objetos: quién los anuncia (NULL = la propia estación)
         # limpieza de versiones anteriores: las definiciones de telemetría no son mensajes
         self.db.execute("DELETE FROM messages WHERE text GLOB 'PARM.*' OR text GLOB 'UNIT.*' "
                         "OR text GLOB 'EQNS.*' OR text GLOB 'BITS.*'")
         self.db.commit()
         self.lock = threading.Lock()
-        self._last_pos = {}   # clave -> (lat, lon, ts): evita guardar la misma posición una y otra vez
+        self._last_pos = {}   # clave -> (lat, lon, ts): evita guardar la misma posición una y otra vez (radio e Internet, por separado)
         self.before_read = None   # lo pone el Hub: vuelca el bloque de Direwolf a medio agrupar
         self.q = queue.Queue()
         threading.Thread(target=self._writer, daemon=True, name="history").start()
@@ -119,15 +123,16 @@ class History:
         """Guarda una posición; la misma posición repetida solo se registra de nuevo pasados 10 min."""
         lat, lon = round(pkt["lat"], 5), round(pkt["lon"], 5)
         with self.lock:
-            last = self._last_pos.get(key)
+            chan = (key, pkt.get("dir") == "ig" or bool(pkt.get("gateway")))
+            last = self._last_pos.get(chan)
             if last and last[:2] == (lat, lon) and ts - last[2] < 600:
                 return
-            self._last_pos[key] = (lat, lon, ts)
+            self._last_pos[chan] = (lat, lon, ts)
             self.db.execute(
-                "INSERT INTO positions(ts,key,base,lat,lon,dir,gateway,path,comment,speed,course,sym) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO positions(ts,key,base,lat,lon,dir,gateway,path,comment,speed,course,sym,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, key, split_call(key)[0], lat, lon, pkt.get("dir"), pkt.get("gateway"), json.dumps(pkt.get("path") or []),
                  pkt.get("comment"), pkt.get("speed_kn"), pkt.get("course"),
-                 (pkt.get("table") or "/") + (pkt.get("symbol") or "")))
+                 (pkt.get("table") or "/") + (pkt.get("symbol") or ""), pkt.get("src") if pkt.get("name") else None))
             self.db.commit()
 
     def backfill_positions(self, parse_line):
@@ -207,7 +212,7 @@ class History:
 
     def skip_backfill_hourly(self):
         with self.lock:
-            self.db.execute("PRAGMA user_version = 2")
+            self.db.execute("PRAGMA user_version = 3")
             self.db.commit()
 
     def last_positions(self, keys):
@@ -217,9 +222,46 @@ class History:
         res = self._read(*[("SELECT lat, lon FROM positions WHERE key = ? ORDER BY id DESC LIMIT 1", (k,)) for k in keys])
         return {k: (r[0]["lat"], r[0]["lon"]) for k, r in zip(keys, res) if r}
 
-    def radio_positions(self, since):
-        """Posiciones distintas oídas por radio (no las que un IGate trajo de Internet)."""
-        return self._read(("SELECT DISTINCT key, lat, lon FROM positions WHERE ts >= ? AND dir = 'rx' AND gateway IS NULL", (since,)))[0]
+    RF_SQL = "dir = 'rx' AND gateway IS NULL AND origin IS NULL"      # oída por radio, no traída de Internet por un IGate ni objeto
+
+    def radio_positions(self, since, direct=False):
+        """Posiciones distintas oídas por radio, con los datos de la última vez que se recibió cada una."""
+        return self._read(("SELECT key, lat, lon, COUNT(*) n, MAX(ts) ts, path, comment, sym FROM positions WHERE ts >= ? AND %s%s "
+                           "GROUP BY key, lat, lon" % (self.RF_SQL, " AND instr(path, '*') = 0" if direct else ""), (since,)))[0]
+
+    def radio_neighbours(self, key, ts, lat, lon):
+        """Las posiciones por radio anterior y posterior a ts que sean distintas de (lat, lon)."""
+        sql = ("SELECT lat, lon, ts FROM positions WHERE key = ? AND ts %s ? AND NOT (lat = ? AND lon = ?) AND " + self.RF_SQL +
+               " ORDER BY ts %s LIMIT 1")
+        a, b = self._read((sql % ("<", "DESC"), (key, ts, lat, lon)), (sql % (">", "ASC"), (key, ts, lat, lon)))
+        return a + b
+
+    def mark_objects(self, parse_line):
+        """Una sola vez: marca como objetos las posiciones antiguas cuyo nombre anunció otra estación (según el log guardado)."""
+        with self.lock:
+            if self.db.execute("PRAGMA user_version").fetchone()[0] != 2:
+                return 0
+        names, last = {}, 0
+        while True:
+            rows = self._read(("SELECT id, text FROM raw WHERE id > ? ORDER BY id LIMIT 5000", (last,)))[0]
+            if not rows:
+                break
+            last = rows[-1]["id"]
+            for r in rows:
+                if ":;" in r["text"] or ":)" in r["text"]:
+                    for pkt in filter(None, map(parse_line, r["text"].split("\n"))):
+                        if pkt.get("name"):
+                            names[pkt["name"]] = pkt["src"]
+            time.sleep(0.05)
+        heard = {r["key"] for r in self._read(("SELECT DISTINCT key FROM hourly WHERE kind = 'src'", ()))[0]}
+        n = 0
+        with self.lock:
+            for name, src in names.items():
+                if name not in heard:      # si además transmite con ese nombre, es una estación
+                    n += self.db.execute("UPDATE positions SET origin = ? WHERE key = ? AND origin IS NULL", (src, name)).rowcount
+            self.db.execute("PRAGMA user_version = 3")
+            self.db.commit()
+        return n
 
     # --- mensajes APRS ---
     def add_message(self, ts, pkt, status=None, tries=None):
@@ -392,6 +434,25 @@ class History:
         return self._page("messages", "*", where, args, before, 0, q, limit, ["text", "src", "dest"])
 
     # --- mantenimiento ---
+    def _delete_ids(self, table, ids):
+        for i in range(0, len(ids), 500):      # por tandas: no bloquea mucho rato a quien escribe
+            with self.lock:
+                self.db.executemany("DELETE FROM %s WHERE id = ?" % table, [(x,) for x in ids[i:i + 500]])
+                self.db.commit()
+        return len(ids)
+
+    def prune_internet(self):
+        """Lo que llegó por Internet (APRS-IS) se guarda menos días -> {tabla: filas borradas}.
+        Se conservan los mensajes de esta estación y los que también se oyeron por radio."""
+        cutoff = time.time() - self.internet_days * 86400
+        raw, pos, msgs = self._read(
+            ("SELECT id FROM raw WHERE ts < ? AND src = 'direwolf' AND text LIKE '[ig>tx]%' AND instr(text, char(10) || '[') = 0", (cutoff,)),
+            ("SELECT id FROM positions WHERE ts < ? AND dir = 'ig'", (cutoff,)),
+            ("SELECT id, copies FROM messages WHERE ts < ? AND direction = 'ig' AND src != ? AND dest != ?", (cutoff, self.me, self.me)))
+        by_radio = lambda m: any(not any(INTERNET_RE.match(p) for p in c["path"]) for c in json.loads(m["copies"] or "[]"))
+        return {"raw": self._delete_ids("raw", [r["id"] for r in raw]), "positions": self._delete_ids("positions", [r["id"] for r in pos]),
+                "messages": self._delete_ids("messages", [m["id"] for m in msgs if not by_radio(m)])}
+
     def prune(self):
         cutoff = time.time() - self.days * 86400
         with self.lock:

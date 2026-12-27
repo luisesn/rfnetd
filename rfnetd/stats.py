@@ -2,6 +2,7 @@
 
 Se acumulan en memoria y se vuelcan a la base de datos cada minuto (cuida la SD).
 """
+import json
 import math
 import re
 import threading
@@ -14,6 +15,8 @@ LEVEL_RE = re.compile(r"^(?:Digipeater )?(\S+?)(?: \(probably (\S+)\))? audio le
 OVERHEAD = 0.4     # s de cabecera y cola (TXDELAY + TXTAIL) que se suponen en cada transmisión
 
 MAX_KM = 1500      # más lejos por radio no es creíble en VHF: posición errónea de la otra estación
+MAX_KMH = 500      # un salto más rápido entre dos posiciones seguidas también lo es
+CALL_RE = re.compile(r"^[A-Z0-9]{1,3}\d[A-Z]{1,4}(-\d{1,2})?$")     # descarta objetos con nombre libre («145.687.5», «F1ZMB/R»)
 
 
 def parse_level(text):
@@ -118,6 +121,45 @@ class Stats:
         return n
 
     # --- consulta ---
+    def _jump(self, r):
+        """¿La posición es un salto imposible respecto a las anterior y posterior de esa estación?"""
+        near = self.history.radio_neighbours(r["key"], r["ts"], r["lat"], r["lon"])
+        def bad(p):
+            km = distance_km(r["lat"], r["lon"], p["lat"], p["lon"])
+            return km > 50 and km > MAX_KMH * abs(r["ts"] - p["ts"]) / 3600
+        return bool(near) and all(bad(p) for p in near)
+
+    def farthest(self, since, direct=False, limit=0):
+        """Estaciones oídas por radio de más lejana a más cercana: cada una en su posición creíble más distante."""
+        if not (self.lat or self.lon):
+            return []
+        by = {}
+        for r in self.history.radio_positions(since, direct):
+            if r["key"] != self.me and CALL_RE.match(r["key"]):
+                r["km"] = round(distance_km(self.lat, self.lon, r["lat"], r["lon"]), 1)
+                by.setdefault(r["key"], []).append(r)
+        # de mayor a menor distancia; las comprobaciones de saltos (consultas) solo se hacen hasta completar «limit»
+        heap = sorted((r for rs in by.values() for r in rs if r["km"] <= MAX_KM), key=lambda r: -r["km"])
+        out, seen = [], set()
+        for r in heap:
+            if r["key"] in seen or (r["km"] > 100 and self._jump(r)):
+                continue
+            seen.add(r["key"])
+            out.append(dict(r, n=sum(x["n"] for x in by[r["key"]])))
+            if limit and len(out) >= limit:
+                break
+        return out
+
+    def far_report(self, hours, direct=False):
+        rows = self.farthest(time.time() - hours * 3600, direct)
+        for r in rows:
+            path = json.loads(r.pop("path") or "[]")
+            r["call"], r["direct"] = r.pop("key"), not any(p.endswith("*") for p in path)
+            r["digis"] = aprs.path_info(",".join(["-"] + path))[2]
+        pos = self.history.last_positions(sorted({d for r in rows for d in r["digis"]}))
+        return {"now": time.time(), "rows": rows,
+                "digis": {c: p for c, p in pos.items() if distance_km(self.lat, self.lon, *p) <= MAX_KM}}
+
     def report(self, hours):
         self.flush()
         now = time.time()
@@ -152,12 +194,7 @@ class Stats:
         lv = [{"call": c, "n": v[0], "avg": round(v[1] / v[0], 1), "lo": v[2], "hi": v[3], "last": v[4] * 3600,
                "km": round(distance_km(self.lat, self.lon, *pos[c]), 1) if have and c in pos else None}
               for c, v in levels.items()]
-        far = None
-        if have:
-            for r in self.history.radio_positions(start * 3600):
-                km = distance_km(self.lat, self.lon, r["lat"], r["lon"])
-                if r["key"] != self.me and km <= MAX_KM and (far is None or km > far["km"]):
-                    far = {"call": r["key"], "km": round(km, 1)}
+        far = next(({"call": r["key"], "km": r["km"]} for r in self.farthest(start * 3600, limit=1)), None)
         return {"now": now, "step": step, "buckets": list(buckets.values()), "low": self.low, "high": self.high,
                 "top": [{"call": c, "n": n} for c, n in sorted(top.items(), key=lambda x: -x[1])[:15]],
                 "levels": sorted(lv, key=lambda x: -x["n"])[:40], "stations": len(top), "far": far}

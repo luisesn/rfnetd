@@ -174,6 +174,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 if q.get("call"):
                     return self._json({"rows": stats.level_series(q["call"][:12].upper(), hours)})
                 return self._json(stats.report(hours))
+            if u.path == "/api/far":
+                return self._json(stats.far_report(min(max(num("hours", 720), 1), 8760), q.get("direct") == "1"))
             if u.path == "/api/stations":
                 if "after" in q:     # incremental: solo lo que ha cambiado desde «after»
                     return self._json(dict(store.changes(q.get("boot", ""), num("after")), now=time.time()))

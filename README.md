@@ -9,6 +9,8 @@ audio en directo, histórico completo y una web con estilo *WinBox legacy*.
   uno esté listo y reinicia el conjunto si algo muere. Direwolf + red se pueden **activar/desactivar**
   desde la web.
 - **Mapa** OpenStreetMap con estaciones APRS, su ruta (origen → digipeaters/IGate → esta estación) y rastro.
+  «Histórico solo radio» muestra las estaciones más lejanas oídas por RF (24 h, 7 o 30 días; todas o solo directas),
+  sin objetos, posiciones imposibles ni lo que un IGate trae de Internet.
 - **SSID**: estaciones agrupadas por indicativo base (EA1ABC → -1, -7, -9…), con filtro por texto, SSID y
   tiempo, y el histórico de posiciones y mensajes de cada una (o de todos sus SSID), con rastro en el mapa.
 - **Mensajes** APRS con conversaciones y boletines (histórico completo, carga dinámica).
@@ -69,12 +71,15 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 | `GET/POST /api/radio` | TK-780: `{"action":"channel\|monitor\|scan",…}` |
 | `GET/POST /api/direwolf` | `{"action":"start\|stop\|restart\|apply","options":{…}}` |
 | `GET /api/stats` | estadísticas: `hours` (máx. 720); con `call=…`, nivel de audio por hora de esa estación |
+| `GET /api/far?hours=&direct=1` | estaciones más lejanas oídas por radio |
 | `GET /api/network`, `/api/audio`, `/stream` | interfaz, audio, MP3 en directo |
 
 ## Notas sobre APRS
 
 - `[rx>ig]` (lo que subimos a APRS-IS) es copia de algo ya oído por radio: solo suma en «subidos». `[ig>tx]` es lo que
   llega de APRS-IS; queda en el fichero de log, pero no en la base de datos salvo `[history] igate_raw = yes`.
+  Lo que llega por Internet se conserva `[history] internet_days` (7) días, salvo los mensajes de esta estación y los
+  que también se oyeron por radio.
 - Los paquetes **de tercero** (`}`) que reenvía un IGate se atribuyen a la estación **interior**, no al IGate.
   El IGate aparece como pasarela en la ruta («recibido de Internet por el IGate X»).
 - `[0H]` de Direwolf (copia digipeada por nuestra estación) y `[0L]` (transmitido por nosotros) no
