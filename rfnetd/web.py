@@ -168,8 +168,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 return self._json({"rows": history.positions(q.get("call", "")[:20], q.get("base", "")[:20],
                                                              num("before"), min(num("limit", 100), 1000))})
             if u.path == "/api/stations":
-                if "boot" in q:     # incremental: solo lo que ha cambiado desde «after»
-                    return self._json(dict(store.changes(q["boot"], num("after")), now=time.time()))
+                if "after" in q:     # incremental: solo lo que ha cambiado desde «after»
+                    return self._json(dict(store.changes(q.get("boot", ""), num("after")), now=time.time()))
                 return self._json({"stations": store.snapshot(), "now": time.time()})
             if u.path == "/api/radio":
                 return self._json(dict(radio.snapshot(), control=control))
