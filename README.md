@@ -78,8 +78,8 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 
 - `[rx>ig]` (lo que subimos a APRS-IS) es copia de algo ya oído por radio: solo suma en «subidos». `[ig>tx]` es lo que
   llega de APRS-IS; queda en el fichero de log, pero no en la base de datos salvo `[history] igate_raw = yes`.
-  Lo que llega por Internet se conserva `[history] internet_days` (7) días, salvo los mensajes de esta estación y los
-  que también se oyeron por radio.
+  Lo que llega por Internet (de APRS-IS o retransmitido por un IGate) se conserva `[history] internet_days` (7) días, salvo los mensajes de esta estación y los
+  que también se oyeron por radio sin IGate.
 - Los paquetes **de tercero** (`}`) que reenvía un IGate se atribuyen a la estación **interior**, no al IGate.
   El IGate aparece como pasarela en la ruta («recibido de Internet por el IGate X»).
 - `[0H]` de Direwolf (copia digipeada por nuestra estación) y `[0L]` (transmitido por nosotros) no

@@ -9,6 +9,7 @@ import time
 
 from urllib.parse import quote
 
+from . import aprs
 from .ssids import split_call
 
 SCHEMA = """
@@ -442,15 +443,27 @@ class History:
         return len(ids)
 
     def prune_internet(self):
-        """Lo que llegó por Internet (APRS-IS) se guarda menos días -> {tabla: filas borradas}.
-        Se conservan los mensajes de esta estación y los que también se oyeron por radio."""
+        """Lo que llegó por Internet (APRS-IS, o por radio a través de un IGate) se guarda menos días -> {tabla: filas borradas}.
+        Se conservan los mensajes de esta estación y los que también se oyeron por radio sin IGate."""
         cutoff = time.time() - self.internet_days * 86400
-        raw, pos, msgs = self._read(
-            ("SELECT id FROM raw WHERE ts < ? AND src = 'direwolf' AND text LIKE '[ig>tx]%' AND instr(text, char(10) || '[') = 0", (cutoff,)),
-            ("SELECT id FROM positions WHERE ts < ? AND dir = 'ig'", (cutoff,)),
-            ("SELECT id, copies FROM messages WHERE ts < ? AND direction = 'ig' AND src != ? AND dest != ?", (cutoff, self.me, self.me)))
-        by_radio = lambda m: any(not any(INTERNET_RE.match(p) for p in c["path"]) for c in json.loads(m["copies"] or "[]"))
-        return {"raw": self._delete_ids("raw", [r["id"] for r in raw]), "positions": self._delete_ids("positions", [r["id"] for r in pos]),
+        raw, pos, events, msgs = self._read(
+            ("SELECT id, text FROM raw WHERE ts < ? AND src = 'direwolf' AND (text LIKE '[ig>tx]%' OR instr(text, ':}'))", (cutoff,)),
+            ("SELECT id FROM positions WHERE ts < ? AND (dir = 'ig' OR gateway IS NOT NULL)", (cutoff,)),
+            ("SELECT id FROM events WHERE ts < ? AND level = 'packet' AND (text LIKE '%— recibido de Internet por el IGate %' "
+             "OR text LIKE '%— retransmitido por el IGate %')", (cutoff,)),
+            ("SELECT id, direction, copies FROM messages WHERE ts < ? AND (direction = 'ig' OR (direction = 'rx' AND gateway IS NOT NULL)) "
+             "AND src != ? AND dest != ?", (cutoff, self.me, self.me)))
+
+        def foreign(text):      # todos los paquetes de la fila (el recibido y su copia subida) vienen de Internet
+            pkts = [p for p in map(aprs.parse_line, text.split("\n")) if p]
+            return bool(pkts) and all(p["dir"] == "ig" or p.get("gateway") for p in pkts)
+
+        def by_radio(m):
+            return any(not c.get("gateway") and not any(INTERNET_RE.match(p) for p in c["path"]) for c in json.loads(m["copies"] or "[]"))
+
+        return {"raw": self._delete_ids("raw", [r["id"] for r in raw if foreign(r["text"])]),
+                "positions": self._delete_ids("positions", [r["id"] for r in pos]),
+                "events": self._delete_ids("events", [r["id"] for r in events]),
                 "messages": self._delete_ids("messages", [m["id"] for m in msgs if not by_radio(m)])}
 
     def prune(self):

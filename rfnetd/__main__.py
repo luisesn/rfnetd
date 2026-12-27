@@ -66,8 +66,8 @@ def main():
         history.mark_objects(aprs.parse_line)
         n = history.prune_internet()          # después de lo anterior, que lee el log guardado
         if any(n.values()):
-            hub.log("Limpieza de lo recibido por Internet hace más de %d días: %d posiciones, %d mensajes y %d líneas de log" % (
-                history.internet_days, n["positions"], n["messages"], n["raw"]))
+            hub.log("Limpieza de lo recibido por Internet hace más de %d días: %d posiciones, %d mensajes, %d eventos y %d líneas de log" % (
+                history.internet_days, n["positions"], n["messages"], n["events"], n["raw"]))
 
     threading.Thread(target=saver, daemon=True).start()
     if first_run:

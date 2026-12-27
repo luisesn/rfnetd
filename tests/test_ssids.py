@@ -89,6 +89,11 @@ class HistoryPositionTests(unittest.TestCase):
         for i, t in enumerate((new, old)):
             self.h.add_position(t, "EA1NET", self.pkt("EA1NET", 40.0 + i, -3.0, dir="ig"))
             self.h.add_position(t, "EA1RF", self.pkt("EA1RF", 40.0 + i, -3.0))
+            self.h.add_position(t, "EA1TER", self.pkt("EA1TER", 40.0 + i, -3.0, gateway="EA1GW"))
+            self.h.add_raw(10 * i + 3, t, "direwolf", "[0.3] EA1GW>APRS:}EA1TER>APRS,TCPIP,EA1GW*:>x\n[rx>ig] EA1GW>APRS,qAR,X:}EA1TER>APRS,TCPIP,EA1GW*:>x")
+            self.h.add_raw(10 * i + 4, t, "direwolf", "[0.3] EA1RF>APRS:>texto con :} dentro")
+            self.h.add_event(10 * i + 1, t, "direwolf", "packet", "EA1TER: casa en 40 — recibido de Internet por el IGate EA1GW")
+            self.h.add_event(10 * i + 2, t, "direwolf", "packet", "EA1RF: casa en 40 — directo")
             self.h.add_raw(10 * i + 1, t, "direwolf", "[ig>tx] EA1NET>APRS,TCPIP*:>x")
             self.h.add_raw(10 * i + 2, t, "direwolf", "[0.3] EA1RF>APRS:>x\n[rx>ig] EA1RF>APRS,qAR,X:>x")
         msg = lambda t, src, to, path, **k: self.h.add_message(t, dict({"src": src, "to": to, "text": "hola", "dir": "ig", "path": path}, **k))
@@ -96,13 +101,17 @@ class HistoryPositionTests(unittest.TestCase):
         msg(old, "EA1OLD", "EA1ZZZ-5", ["TCPIP*"])                                             # para esta estación
         msg(old, "EA1DUP", "EA1BBB", ["TCPIP*"]); msg(old + 5, "EA1DUP", "EA1BBB", ["EA1D-3*"], dir="rx")   # también por radio
         msg(old, "EA1TWO", "EA1BBB", ["TCPIP*"]); msg(old + 5, "EA1TWO", "EA1BBB", ["WIDE1-1", "qAR", "X"])
+        msg(old, "EA1GAT", "EA1BBB", [], dir="rx", gateway="EA1GW"); msg(new, "EA1GAN", "EA1BBB", [], dir="rx", gateway="EA1GW")
+        msg(old, "EA1GDU", "EA1BBB", ["TCPIP*"]); msg(old + 5, "EA1GDU", "EA1BBB", [], dir="rx", gateway="EA1GW")
+        msg(old, "EA1RAD", "EA1BBB", [], dir="rx")
         self.h.flush()
-        self.assertEqual(self.h.prune_internet(), {"raw": 1, "positions": 1, "messages": 2})
+        self.assertEqual(self.h.prune_internet(), {"raw": 2, "positions": 2, "events": 1, "messages": 4})
+        self.assertEqual([e["seq"] for e in self.h.events()], [1, 2, 12])
         self.assertEqual(len(self.h.positions(key="EA1NET")), 1)
         self.assertEqual(len(self.h.positions(key="EA1RF")), 2)
-        self.assertEqual([r["seq"] for r in self.h.raw("direwolf")], [1, 2, 12])
-        self.assertEqual(sorted(m["src"] for m in self.h.messages()), ["EA1DUP", "EA1NEW", "EA1OLD"])
-        self.assertEqual(self.h.prune_internet(), {"raw": 0, "positions": 0, "messages": 0})
+        self.assertEqual([r["seq"] for r in self.h.raw("direwolf")], [1, 2, 3, 4, 12, 14])
+        self.assertEqual(sorted(m["src"] for m in self.h.messages()), ["EA1DUP", "EA1GAN", "EA1NEW", "EA1OLD", "EA1RAD"])
+        self.assertEqual(self.h.prune_internet(), {"raw": 0, "positions": 0, "events": 0, "messages": 0})
 
     def test_old_objects_are_marked(self):
         t = time.time()

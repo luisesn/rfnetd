@@ -113,7 +113,8 @@ days = 30
 max_raw_rows = 1000000
 # Guardar también lo que baja de APRS-IS ([ig>tx]); siempre queda en el fichero de log
 igate_raw = no
-# Días que se conserva lo que llega por Internet (APRS-IS): posiciones, líneas en bruto y mensajes ajenos
+# Días que se conserva lo que llega por Internet (de APRS-IS o retransmitido por un IGate): posiciones, eventos,
+# líneas en bruto y mensajes ajenos
 internet_days = 7
 # Guardar en una sola fila todas las líneas que Direwolf escribe por paquete
 group_direwolf = yes
