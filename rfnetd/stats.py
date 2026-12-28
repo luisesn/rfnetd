@@ -174,15 +174,18 @@ class Stats:
 
     CELL = (0.05, 0.07)      # grados de latitud y longitud por casilla: unos 5,5 km de lado
 
-    def coverage(self, hours, near=100):
-        """Zonas desde las que se oye a las estaciones: en directo o solo gracias a un digipeater, y alcance por rumbo."""
+    CLOSE = 100              # km hasta los que se compara lo directo con lo que llega por digipeater
+
+    def coverage(self, hours, digi=False):
+        """Zonas desde las que se oye a las estaciones y alcance por rumbo: solo en directo o, con digi, también por digipeater."""
+        near = 300 if digi else self.CLOSE
         now, cells = time.time(), {}
-        sectors = [{"km": 0, "call": None, "direct": 0, "via": 0} for _ in range(36)]
+        sectors = [{"km": 0, "call": None, "via_km": 0, "via_call": None, "direct": 0, "via": 0} for _ in range(36)]
         if not (self.lat or self.lon):
             return {"now": now, "cells": [], "sectors": sectors, "near": near, "size": self.CELL}
         seen = [set() for _ in range(36)]
         direct = [dict(r, direct=True) for r in self.history.radio_positions(now - hours * 3600, True)]
-        for r in direct + self.history.radio_positions(now - hours * 3600):
+        for r in direct + (self.history.radio_positions(now - hours * 3600) if digi else []):
             km = distance_km(self.lat, self.lon, r["lat"], r["lon"])
             if r["key"] == self.me or not CALL_RE.match(r["key"]) or km > MAX_KM or flying((r["sym"] or "")[1:], r["comment"]) or (not r.get("direct") and km > near) or (km > 50 and self._jump(r)):
                 continue
@@ -195,14 +198,16 @@ class Stats:
                 c["direct"] += r["n"]
                 if km > sectors[i]["km"]:
                     sectors[i].update(km=round(km, 1), call=r["key"])
-                if km <= near:
+                if km <= self.CLOSE:
                     sectors[i]["direct"] += 0 if k in seen[i] else 1
                     seen[i].add(k)
             else:
                 c["all"] += r["n"]
+                if km > sectors[i]["via_km"] and "*" in (r["path"] or ""):
+                    sectors[i].update(via_km=round(km, 1), via_call=r["key"])
         for k, c in cells.items():
             c["calls"] = sorted(c["calls"])[:12]
-            if not c["direct"]:
+            if not c["direct"] and c["km"] <= self.CLOSE:
                 i = int(bearing(self.lat, self.lon, c["lat"] + self.CELL[0] / 2, c["lon"] + self.CELL[1] / 2) // 10) % 36
                 sectors[i]["via"] += 1
         return {"now": now, "cells": list(cells.values()), "sectors": sectors, "near": near, "size": self.CELL}

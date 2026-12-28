@@ -144,7 +144,7 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             if u.path == "/api/book":
                 return self._json(book())
             if u.path == "/api/coverage":
-                return self._json(stats.coverage(min(max(num("hours", 720), 1), 8760)))
+                return self._json(stats.coverage(min(max(num("hours", 720), 1), 8760), q.get("digi") == "1"))
             if u.path == "/api/status":
                 st = supervisor.status()
                 with hub.lock:

@@ -496,11 +496,16 @@ class BotTests(StationCase):
 class CoverageTests(StationCase):
     def test_cells_and_sectors(self):
         for ln in ("[0.3] EA1AAA>APRS:!4030.00N/00300.00W>norte directa", "[0.3] EA1AAA>APRS,EA1D-3*:!4030.00N/00300.00W>y por digi",
-                   "[0.3] EA1BBB>APRS,EA1D-3*:!4000.00N/00230.00W>este solo por digi", "[0.3] EA1CCC>APRS,EA1D-3*:!4300.00N/00300.00W>demasiado lejos",
+                   "[0.3] EA1BBB>APRS,EA1D-3*:!4000.00N/00230.00W>este solo por digi", "[0.3] EA1CCC>APRS,EA1D-3*:!4400.00N/00300.00W>demasiado lejos", "[0.3] EA1DDD>APRS,EA1D-3*:!3800.00N/00300.00W>sur a más de 100 km",
                    "[0.3] EA1GLB>APRS:!4100.00N/00300.00WOglobo", "[0.3] EA1AVI>APRS:!4100.00N/00300.00W>/A=035000"):
             self.hub.ingest("direwolf", ln)
         d = self.stats.coverage(24)
-        self.assertEqual(sorted((c["calls"], bool(c["direct"])) for c in d["cells"]), [(["EA1AAA"], True), (["EA1BBB"], False)])
+        self.assertEqual([c["calls"] for c in d["cells"]], [["EA1AAA"]])                      # sin digipeaters, solo lo directo
+        self.assertEqual((d["near"], sum(s["via"] for s in d["sectors"]), max(s["via_km"] for s in d["sectors"])), (100, 0, 0))
+        d = self.stats.coverage(24, True)
+        self.assertEqual(sorted((c["calls"], bool(c["direct"])) for c in d["cells"]), [(["EA1AAA"], True), (["EA1BBB"], False), (["EA1DDD"], False)])
+        n = max(d["sectors"], key=lambda s: s["via_km"])
+        self.assertEqual((n["via_call"], n["km"]), ("EA1DDD", 0))
         n = max(d["sectors"], key=lambda s: s["km"])
         self.assertEqual((n["call"], n["direct"], sum(s["via"] for s in d["sectors"])), ("EA1AAA", 1, 1))
         self.assertIn(d["sectors"].index(n), (0, 35))

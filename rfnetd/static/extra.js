@@ -41,7 +41,7 @@ async function exportTrail(kind) {
 }
 $("sd-csv").onclick = () => exportTrail("csv"); $("sd-gpx").onclick = () => exportTrail("gpx");
 
-// ---- cobertura: dónde se oye en directo, dónde solo por un digipeater y alcance por rumbo ----
+// ---- cobertura: dónde se oye en directo, si se pide dónde solo por un digipeater, y alcance por rumbo ----
 const C_DIR = "#257de0", C_VIA = "#f47230", POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"];
 function ahead(km, brg) {      // punto a «km» de la estación en el rumbo dado
   const d = km / 6371, b = brg * RAD, la = own.lat * RAD, lo = own.lon * RAD;
@@ -49,8 +49,8 @@ function ahead(km, brg) {      // punto a «km» de la estación en el rumbo dad
   return [y / RAD, (lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(y))) / RAD];
 }
 async function loadCoverage(fit) {
-  const gen = ++farGen; farAt = Date.now(); if (fit) $("nst").textContent = "cargando…";
-  let d; try { d = await getJSON("/api/coverage?hours=" + (+$("farhours").value || 720)); } catch (e) { if (gen === farGen) $("nst").textContent = "(error al cargar)"; return; }
+  const gen = ++farGen, digi = $("covdigi").checked; farAt = Date.now(); if (fit) $("nst").textContent = "cargando…";
+  let d; try { d = await getJSON("/api/coverage?" + qs({hours: +$("farhours").value || 720, digi: digi ? 1 : ""})); } catch (e) { if (gen === farGen) $("nst").textContent = "(error al cargar)"; return; }
   if (gen !== farGen || !own) return;
   farLayer.clearLayers(); $("nst").textContent = "";
   for (const c of d.cells) {
@@ -58,18 +58,20 @@ async function loadCoverage(fit) {
       {color: c.direct ? C_DIR : C_VIA, weight: 1, opacity: .7, fillOpacity: Math.min(.65, .25 + .12 * Math.log10(n)), dashArray: c.direct ? null : "3 3"}).addTo(farLayer);
     r.bindTooltip(() => { const t = el("div"); t.append(el("b", "", c.direct ? "Se oye en directo" : "Solo a través de un digipeater"), el("div", "", `a unos ${c.km} km · ${num(n)} posiciones · última ${farWhen(c.ts)}`), el("div", "", c.calls.join(", "))); return t; }, {sticky: true});
   }
-  const ring = []; d.sectors.forEach((s, i) => { for (const b of [i * 10, i * 10 + 5, i * 10 + 10]) ring.push(ahead(Math.min(s.km, d.near), b)); });
-  L.polygon(ring, {color: C_DIR, weight: 2, fill: false, interactive: false}).addTo(farLayer);
+  const ring = (color, reach) => { const p = []; d.sectors.forEach((s, i) => { for (const b of [i * 10, i * 10 + 5, i * 10 + 10]) p.push(ahead(Math.min(reach(s), d.near), b)); }); L.polygon(p, {color, weight: 2, fill: false, interactive: false}).addTo(farLayer); };
+  if (digi) ring(C_VIA, s => Math.max(s.km, s.via_km));
+  ring(C_DIR, s => s.km);
   L.circle([own.lat, own.lon], {radius: d.near * 1000, color: "#555", weight: 1, dashArray: "4 6", fill: false, interactive: false}).addTo(farLayer);
   const box = $("stlist"), top = fit ? 0 : box.scrollTop; box.replaceChildren();
-  const key = el("div", "covkey"); for (const [c, t] of [[C_DIR, "se oye en directo"], [C_VIA, "solo por un digipeater"]]) { const i = el("i"); i.style.background = c; key.append(i, t + "  "); }
-  key.append(el("small", "", `Línea azul: alcance directo por rumbo, hasta ${d.near} km (círculo).`)); box.append(key);
+  const key = el("div", "covkey"); for (const [c, t] of [[C_DIR, "se oye en directo"]].concat(digi ? [[C_VIA, "solo por un digipeater"]] : [])) { const i = el("i"); i.style.background = c; key.append(i, t + "  "); }
+  key.append(el("small", "", `Línea azul: alcance directo por rumbo${digi ? "; naranja: contando digipeaters" : ""}. Hasta ${d.near} km (círculo).`)); box.append(key);
   // de 10° a 16 rumbos con nombre
-  const dirs = POINTS.map((name, i) => ({name, i, km: 0, call: null, direct: 0, via: 0}));
-  d.sectors.forEach((s, i) => { const o = dirs[Math.round((i * 10 + 5) / 22.5) % 16]; if (s.km > o.km) { o.km = s.km; o.call = s.call; } o.direct += s.direct; o.via += s.via; });
+  const dirs = POINTS.map((name, i) => ({name, i, km: 0, call: null, via_km: 0, via_call: null, direct: 0, via: 0}));
+  d.sectors.forEach((s, i) => { const o = dirs[Math.round((i * 10 + 5) / 22.5) % 16]; if (s.km > o.km) { o.km = s.km; o.call = s.call; } if (s.via_km > o.via_km) { o.via_km = s.via_km; o.via_call = s.via_call; } o.direct += s.direct; o.via += s.via; });
   for (const o of dirs) {
     const r = el("div", "st"), all = o.direct + o.via, deaf = o.via >= 3 && o.direct / all < .2;
-    r.append(el("b", "", o.name), " " + (o.km ? kmText(o.km) + " · " + o.call : "nada en directo"), el("small", deaf ? "deaf" : "", all ? `${o.direct} de ${all} zonas oídas en directo` + (deaf ? " · rumbo flojo" : "") : "sin estaciones conocidas en este rumbo"));
+    r.append(el("b", "", o.name), " " + (o.km ? kmText(o.km) + " · " + o.call : "nada en directo"), ...(digi ? [el("small", "", o.via_km ? "por digipeater: " + kmText(o.via_km) + " · " + o.via_call : "nada por digipeater")] : []),
+      el("small", deaf ? "deaf" : "", !digi ? (o.direct ? o.direct + (o.direct === 1 ? " zona oída" : " zonas oídas") : "") : all ? `${o.direct} de ${all} zonas a menos de 100 km oídas en directo` + (deaf ? " · rumbo flojo" : "") : "sin estaciones conocidas a menos de 100 km"));
     r.onclick = () => map.fitBounds([[own.lat, own.lon], ahead(d.near, o.i * 22.5)], {padding: [40, 40]}); box.append(r);
   }
   box.scrollTop = top;
