@@ -6,6 +6,7 @@ import traceback
 
 from . import aprs
 from .backup import Backup
+from .bot import Alerts, Bot
 from .notify import Notifier
 from .watch import Watcher
 from .audio import Streamer
@@ -48,6 +49,8 @@ def main():
     sup = Supervisor(cfg, hub, controls)
     httpd = make_server(cfg, hub, store, sup, radio, audio, controls, history, tx, stats, notifier, watch, backup)
     watch.sup, watch.radio, hub.watch = sup, radio, watch
+    alerts = notifier.alerts = hub.alerts = Alerts(notifier, store)
+    notifier.bot = Bot(cfg, hub, history, store, stats, tx, notifier, alerts, watch, sup, radio)
     stop = threading.Event()
 
     if n:
@@ -100,6 +103,7 @@ def main():
         sup.start()
         radio.start()
         tx.start()
+        notifier.start()
     stop.wait()
     hub.log("Parando rfnetd")
     sup.shutdown()

@@ -82,6 +82,10 @@ class StationStore:
             self.boot += "r"
             self.dirty = True
 
+    def get(self, call):
+        with self.lock:
+            return dict(self.stations[call]) if call in self.stations else None
+
     def snapshot(self):
         with self.lock:
             return [dict(v) for v in self.stations.values()]

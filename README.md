@@ -99,6 +99,9 @@ Se configuran en la pestaña **Avisos**. Los secretos (token de Telegram y clave
 `notify.json`, legible solo por root, y no salen por la web.
 
 - **Telegram**: el asistente guía por BotFather, comprueba el token y vincula la conversación con un código de un solo uso.
+- **Órdenes del bot** (`/ayuda`): `/mensajes`, `/alerta EA1ABC`, `/alertas`, `/enviar`, `/donde`, `/oidas`, `/lejanas`, `/estado` y
+  `/silencio`. También entiende frases («avísame si llegan mensajes de EA1ABC») y contestar a un aviso responde a esa
+  estación. Los envíos piden confirmación y respetan los límites de `[tx]`. Solo se atiende a la conversación vinculada.
 - **Navegador**: necesita entrar por **HTTPS** con un certificado válido y el paquete `python3-cryptography`. La Pi solo
   hace conexiones salientes al servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft) y el contenido va
   cifrado de extremo a extremo. En iPhone hay que instalar antes la página en la pantalla de inicio.

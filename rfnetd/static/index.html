@@ -251,6 +251,11 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
         <div class="row"><label><input type="checkbox" id="n-dx"> <span>Aperturas (directa a más de <span id="n-dxkm"></span>) y récords</span></label></div>
         <div class="row"><label><input type="checkbox" id="n-digi"> Digipeaters que dejan de oírse o vuelven</label></div>
         <div class="msg" id="n-kmsg"></div><div class="unit" id="n-best"></div></div>
+      <div class="wb-group"><span class="lg">Alertas por indicativo</span>
+        <div class="unit">Sin SSID vale para todos los del indicativo. «Se oye» avisa tras una hora sin oírla por radio.</div>
+        <div id="n-al"></div>
+        <div class="row"><input type="text" id="n-alcall" class="w-s" placeholder="indicativo" maxlength="9" autocapitalize="characters"><select id="n-alwhat" class="w-m"><option value="msg">envía mensajes</option><option value="rf">se oye</option><option value="msg,rf">ambas</option></select><button id="n-aladd">Añadir</button></div>
+        <div class="msg" id="n-almsg"></div></div>
       <div class="wb-group"><span class="lg">En este dispositivo</span>
         <div class="row"><button id="n-push" disabled>Activar en este dispositivo</button><button id="n-install" style="display:none">Instalar como aplicación</button></div>
         <div class="unit" id="n-pwhy"></div><div class="msg" id="n-pmsg"></div><div id="n-subs"></div></div>

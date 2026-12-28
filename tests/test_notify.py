@@ -8,6 +8,7 @@ from unittest import mock
 
 from rfnetd import notify, webpush
 from rfnetd.backup import Backup
+from rfnetd.bot import Alerts, Bot
 from rfnetd.config import Config
 from rfnetd.history import History
 from rfnetd.pipeline import Hub
@@ -31,17 +32,20 @@ class FakeTelegram:
     def __init__(self):
         self.sent, self.updates, self.fail = [], [], 0
 
-    def call(self, token, method, timeout=15, **p):
+    def call(self, token, method, http_timeout=15, **p):
         if method == "getMe":
             if token != TOKEN:
                 raise notify.Permanent("Telegram no reconoce el token")
             return {"username": "mi_bot"}
         if method == "getUpdates":
             return [u for u in self.updates if u["update_id"] >= p.get("offset", 0)]
+        if method in ("setMyCommands", "answerCallbackQuery"):
+            return True
         if self.fail:
             self.fail -= 1
             raise OSError("sin conexión con Telegram")
         self.sent.append((p["chat_id"], p["text"]))
+        self.last = p
 
 
 class NotifierTests(unittest.TestCase):
@@ -51,6 +55,7 @@ class NotifierTests(unittest.TestCase):
         self.n = notify.Notifier(self.path, self.hub)
         self.n.tg = self.tg = FakeTelegram()
         self.addCleanup(self.n.shutdown)
+        self.n.start()
 
     def link(self):
         self.n.command({"action": "token", "token": TOKEN})
@@ -145,7 +150,7 @@ class StationCase(unittest.TestCase):
         self.hist = History(os.path.join(self.tmp, "history.db"), me="N0CALL-5")
         self.hub = Hub(self.cfg, StationStore(os.path.join(self.tmp, "s.json")), self.hist)
         self.stats = self.hub.stats = Stats(self.cfg, self.hist)
-        self.hub.notifier = self.note = mock.Mock()
+        self.hub.notifier = self.note = mock.Mock(data={"kinds": {"msg": True}})
         self.w = self.hub.watch = Watcher(self.cfg, self.hub, self.hist, self.stats, self.note)
         self.w.sup = mock.Mock(state="activo")
 
@@ -216,6 +221,113 @@ class WatcherTests(StationCase):
         for ln in ("[0.3] EA1AAA>APRS,EA1D-3*::N0CALL-5 :hola{1", "[0.3] EA1AAA>APRS,EA1E-3*::N0CALL-5 :hola{1", "[0.3] EA1AAA>APRS::N0CALL-5 :ack12", "[0.3] EA1AAA>APRS::EA1ZZZ   :ajeno{2"):
             self.hub.ingest("direwolf", ln)
         self.assertEqual([c[0][:3] for c in self.note.notify.call_args_list], [("msg", "✉️ Mensaje de EA1AAA", "hola")])
+
+
+class BotTests(StationCase):
+    def setUp(self):
+        super().setUp()
+        self.n = notify.Notifier(os.path.join(self.tmp, "notify.json"), self.hub)
+        self.addCleanup(self.n.shutdown)
+        self.n.tg = self.tg = FakeTelegram()
+        self.n.data["telegram"] = {"token": TOKEN, "bot": "mi_bot", "chat": 42}
+        self.tx = mock.Mock(via="rf", VIA_NAMES={"rf": "radio"})
+        self.tx.blocked.return_value = None
+        self.al = self.n.alerts = self.hub.alerts = Alerts(self.n, self.hub.store)
+        self.b = self.n.bot = Bot(self.cfg, self.hub, self.hist, self.hub.store, self.stats, self.tx, self.n, self.al, self.w, None, None)
+        self.hub.notifier = self.n
+        self.out = []
+        self.n._enqueue = lambda m, only=None: self.out.append(m["title"] + "|" + m["text"])
+
+    def say(self, text, reply=""):
+        return self.b.handle(text, reply)[0]
+
+    def test_alerts_by_command_and_sentence(self):
+        self.assertIn("EA1KBB", self.say("alértame si llegan mensajes de Ea1kbb"))
+        self.assertIn("radio", self.say("/alerta ea1xyz-9 oida"))
+        self.say("avísame cuando oigas a EA1OIR y si manda mensajes")
+        self.assertEqual({a["call"]: a["what"] for a in self.al.list()}, {"EA1KBB": ["msg"], "EA1XYZ-9": ["rf"], "EA1OIR": ["msg", "rf"]})
+        self.assertIn("indicativo", self.say("/alerta"))
+        text, buttons = self.b.handle("/alertas")
+        self.assertEqual(buttons[0][0][1], "del:EA1KBB")
+        self.assertIn("quitada", self.b.callback("del:EA1KBB"))
+        self.assertIn("quitada", self.say("/quitar ea1oir"))
+        self.assertEqual([a["call"] for a in notify.Notifier(self.n.path, self.hub).data["alerts"]], ["EA1XYZ-9"])     # queda guardado
+
+    def test_alerts_fire(self):
+        self.al.add("EA1KBB", ["msg"])
+        self.al.add("EA1XYZ-9", ["rf"])
+        rx = lambda ln, ts=None: self.hub.ingest("direwolf", ln, ts=ts)
+        rx("[ig>tx] EA1KBB-7>APRS,TCPIP*,qAC,X::EA1ZZZ   :hola{1")
+        rx("[0.3] EA1KBB-7>APRS,EA1D-3*::EA1ZZZ   :hola{1")                      # copia
+        rx("[0.3] EA1KBB-7>APRS::EA1ZZZ   :ack5")
+        rx("[0.3] EA1KBBX>APRS::EA1ZZZ   :otro{2")
+        self.assertEqual(self.out, ["🔔 Mensaje de EA1KBB-7|Para EA1ZZZ: hola"])
+        self.out.clear()
+        rx("[0.3] EA1KBB>APRS::N0CALL-5 :para mí{3")                             # un solo aviso, no dos
+        self.assertEqual(self.out, ["✉️ Mensaje de EA1KBB|para mí"])
+        self.out.clear()
+        t = time.time() - 9000
+        for dt in (0, 1800, 3600, 8000):
+            rx("[0.3] EA1XYZ-9>APRS,EA1D-3*:>hola", t + dt)
+        rx("[0.3] EA1XYZ-7>APRS:>otro SSID", t)
+        rx("[0.3] EA1GW>APRS:}EA1XYZ-9>APRS,TCPIP,EA1GW*:>de Internet", t + 8900)
+        self.assertEqual([o.split("|")[0] for o in self.out], ["📻 Se oye a EA1XYZ-9"] * 2)
+
+    def test_messages_and_queries(self):
+        for i in range(3):
+            self.hub.ingest("direwolf", "[0.3] EA1AAA-7>APRS::EA1BBB   :número %d{%d" % (i, i))
+        self.hub.ingest("direwolf", "[0.3] EA1AAA-7>APRS::N0CALL-5 :para mí{9")
+        self.hub.ingest("direwolf", "[0.3] EA1AAA-7>APRS,EA1D-3*:!4100.00N/00300.00W>x")
+        self.assertIn("para mí", self.say("/mensajes"))
+        self.assertNotIn("número", self.say("/mensajes"))
+        self.assertEqual(self.say("/mensajes ea1bbb 2").count("número"), 2)
+        self.assertIn("número 0", self.say("/mensajes todos"))
+        self.assertIn("No hay", self.say("/mensajes EA9ZZZ"))
+        self.assertIn("EA1AAA-7 a 111 km al N", self.say("¿Dónde está ea1aaa?"))
+        self.assertIn("EA1AAA-7", self.say("/oidas"))
+        self.assertIn("111 km", self.say("/lejanas 7"))
+        for c in ("/ayuda", "/start", "/estado@mi_bot", "/silencio"):
+            self.assertNotIn("✗", self.say(c), c)
+        self.assertIn("No conozco", self.say("/__init__"))
+        self.assertIn("/ayuda", self.say("blablabla"))
+
+    def test_send_needs_confirmation(self):
+        text, buttons = self.b.handle("sí, te copio", "✉️ Mensaje de EA1AAA-7\nhola")
+        self.assertIn("EA1AAA-7: que tal", self.say("/enviar EA1AAA-7 ¿qué tal"))
+        self.assertIn("EA1AAA-7: si, te copio", text)
+        self.tx.send_message.assert_not_called()
+        self.hist.add_message(time.time(), {"src": "N0CALL-5", "to": "EA1AAA-7", "text": "si, te copio", "msgno": "1", "dir": "tx", "path": []}, status="pending", tries=1)
+        self.tx.send_message.return_value = {"id": 1, "msgno": "1"}
+        self.assertIn("Enviado", self.b.callback(buttons[0][0][1]))
+        self.assertIn("caducado", self.b.callback(buttons[0][0][1]))                # el botón no vale dos veces
+        self.tx.send_message.assert_called_once_with("EA1AAA-7", "si, te copio")
+        self.assertEqual(self.b.results(), [])
+        self.hist.settle_tx("EA1AAA-7", "1", "acked")
+        self.assertEqual(self.b.results(), ["✅ EA1AAA-7 ha confirmado: si, te copio"])
+        self.assertFalse(self.b.waiting)
+        self.tx.blocked.return_value = "radio no conectada"
+        self.assertIn("radio no conectada", self.say("/enviar EA1AAA-7 hola"))
+
+    def test_only_linked_chat_is_served(self):
+        now = time.time()
+        msg = lambda i, chat, text, date=now: {"update_id": i, "message": {"message_id": i, "date": date, "text": text, "chat": {"id": chat, "type": "private"}}}
+        self.tg.updates = [msg(1, 666, "/mensajes"), msg(2, 42, "/estado", now - 5000), msg(3, 42, "/alerta EA1KBB"), msg(4, 42, "/alertas"),
+                           {"update_id": 5, "callback_query": {"id": "q", "data": "del:EA1KBB", "message": {"message_id": 9, "chat": {"id": 666}}}},
+                           {"update_id": 6, "callback_query": {"id": "q", "data": "del:EA1KBB", "message": {"message_id": 9, "chat": {"id": 42}}}}]
+        with mock.patch.object(self.b, "waiting", {}):
+            self.n.start()
+            self.assertTrue(wait(lambda: len(self.tg.sent) >= 3))
+        self.assertEqual({c for c, _ in self.tg.sent}, {42})
+        self.assertEqual([t.split("\n")[0][:12] for _, t in self.tg.sent[:3]], ["🔔 Te avisaré"[:12], "Tus alertas:", "Alerta de EA"])
+
+    def test_mute(self):
+        del self.n._enqueue
+        self.assertIn("hasta las", self.say("/silencio 2h"))
+        self.n.notify("msg", "a", "b")
+        self.assertTrue(self.n.q.empty() and not self.tg.sent)
+        self.say("/silencio no")
+        self.n.notify("msg", "a", "b")
+        self.assertTrue(wait(lambda: self.tg.sent))
 
 
 class CoverageTests(StationCase):

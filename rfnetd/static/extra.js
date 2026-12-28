@@ -145,12 +145,13 @@ const para = (...parts) => { const p = el("div"); p.append(...parts); return p; 
 const link = (href, text) => { const a = el("a", "", text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; };
 function copyBox(text) { const b = el("button", "copy", text); b.append(el("span", "unit", "  copiar")); b.title = "Copiar"; b.onclick = async () => { try { await navigator.clipboard.writeText(text); b.lastChild.textContent = "  ✓ copiado"; } catch (e) { const r = document.createRange(); r.selectNode(b.firstChild); getSelection().removeAllRanges(); getSelection().addRange(r); } }; return b; }
 function drawTelegram() {
-  const t = nt.telegram, sig = JSON.stringify([t.bot, t.linked, t.code, t.error, nt.control]); if (sig === tgSig) return; tgSig = sig;
+  const t = nt.telegram, sig = JSON.stringify([t.bot, t.linked, t.code, t.error, nt.control, nt.muted]); if (sig === tgSig) return; tgSig = sig;
   const box = $("n-tg"); box.replaceChildren();
   const forget = text => { const b = el("button", "", text); b.onclick = () => { if (!t.linked || confirm("¿Dejar de recibir avisos por Telegram? El bot seguirá existiendo en BotFather.")) ntCmd({action: "forget"}, "n-tmsg"); }; return b; };
   if (!nt.control) return box.append(para("Define [web] password para poder configurarlo."));
   if (t.linked) {
-    box.append(para("✓ Conectado con ", el("b", "", "@" + t.bot), t.name ? " · los avisos van a " + t.name : ""));
+    box.append(para("✓ Conectado con ", el("b", "", "@" + t.bot), t.name ? " · los avisos van a " + t.name : ""), para(el("span", "unit", "Escríbele /ayuda: admite órdenes como /mensajes, /alerta EA1ABC o /estado.")));
+    if (nt.muted) { const u = el("button", "", "Reactivar"); u.onclick = () => ntCmd({action: "unmute"}, "n-tmsg"); box.append(para("🔕 En pausa hasta " + farWhen(nt.muted) + " ", u)); }
     const b = el("button", "", "Enviar prueba"); b.onclick = () => ntCmd({action: "test"}, "n-tmsg", "Prueba enviada a todos los canales."); const r = el("div", "row"); r.append(b, forget("Desconectar")); box.append(r);
   } else if (t.bot) {
     const url = "https://t.me/" + encodeURIComponent(t.bot) + "?start=" + (t.code || "");
@@ -173,7 +174,8 @@ function drawTelegram() {
 function drawNotify() {
   if (!nt || tab !== "notify") return;
   for (const k of ["msg", "dx", "digi"]) { const c = $("n-" + k); if (document.activeElement !== c) c.checked = nt.kinds[k]; c.disabled = !nt.control; }
-  $("n-dxkm").textContent = nt.watch.dx_km ? nt.watch.dx_km + " km" : "(desactivado)"; drawTelegram();
+  $("n-al").replaceChildren(...nt.alerts.map(a => { const r = el("div", "row"), x = el("button", "", "Quitar"); x.disabled = !nt.control; x.onclick = () => ntCmd({action: "alert_del", call: a.call}, "n-almsg"); r.append(el("b", "", a.call), el("span", "", a.what.map(w => w === "rf" ? "se oye" : "envía mensajes").join(" y ")), x); return r; }));
+  $("n-aladd").disabled = !nt.control; $("n-dxkm").textContent = nt.watch.dx_km ? nt.watch.dx_km + " km" : "(desactivado)"; drawTelegram();
   const on = !!pushSub && nt.subs.some(s => pushSub.endpoint.endsWith(s.id)), b = $("n-push");
   b.textContent = on ? "Desactivar en este dispositivo" : "Activar en este dispositivo"; b.onclick = on ? pushOff : pushOn;
   const why = !nt.control ? "Define [web] password para poder activarlas." : !nt.push ? "Falta en la Pi el paquete python3-cryptography." : !window.isSecureContext ? "Has entrado por http: el navegador solo permite esto si entras por https."
@@ -190,6 +192,7 @@ function drawNotify() {
   $("n-bkl").replaceChildren(...k.files.map(f => el("div", "", new Date(f.ts * 1000).toLocaleString() + " · " + (f.size / 1e6).toFixed(1).replace(".", ",") + " MB · " + f.name)));
 }
 for (const k of ["msg", "dx", "digi"]) $("n-" + k).onchange = e => ntCmd({action: "kinds", kinds: {[k]: e.target.checked}}, "n-kmsg", "Guardado");
+$("n-aladd").onclick = async () => { if (await ntCmd({action: "alert_add", call: $("n-alcall").value, what: $("n-alwhat").value.split(",")}, "n-almsg", "Guardada")) $("n-alcall").value = ""; };
 $("n-install").onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; drawNotify(); };
 $("n-bkrun").onclick = async () => { try { await post("/api/backup", {action: "run"}); pollNotify(true); } catch (e) { say("n-bkmsg", "✗ " + e.message); } };
 

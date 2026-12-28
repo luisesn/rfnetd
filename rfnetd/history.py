@@ -242,6 +242,12 @@ class History:
     def heard_direct(self, key, since):
         return bool(self._read(("SELECT 1 FROM positions WHERE key = ? AND ts >= ? AND instr(path, '*') = 0 AND %s LIMIT 1" % self.RF_SQL, (key, since)))[0])
 
+    def last_seen(self, call):
+        """Última posición de un indicativo; sin SSID, la de cada uno de los suyos, de más a menos reciente."""
+        where = "key = ?" if "-" in call else "base = ?"
+        return self._read(("SELECT p.* FROM positions p JOIN (SELECT MAX(id) id FROM positions WHERE %s GROUP BY key) m ON m.id = p.id "
+                           "ORDER BY p.ts DESC" % where, (call,)))[0]
+
     def level_hours(self, since_hour):
         return self._read(("SELECT hour, key, n FROM hourly WHERE hour >= ? AND kind = 'level'", (since_hour,)))[0]
 
