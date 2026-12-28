@@ -207,6 +207,8 @@ class Hub:
                     self.notifier.notify("msg", "✉️ Mensaje de " + pkt["src"], pkt["text"], "msgs", "msg-%s" % new)
                 elif self.alerts:
                     self.alerts.on_message(pkt)
+                if self.alerts and self.notifier.guests:
+                    self.notifier.guests.on_message(pkt)
             if pkt["dir"] != "ig" or mine:
                 self.event("direwolf", "packet", humanize.aprs_packet(pkt), ts, call=pkt["src"])
             if self.tx and not replay:

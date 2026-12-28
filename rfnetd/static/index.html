@@ -86,6 +86,8 @@ button:disabled:active { border-color: #fff #808080 #808080 #fff; padding: 3px 8
 /* avisos y agenda */
 .chip { display: inline-flex; margin: 0 4px 4px 0; } .chip button { min-width: 0; } .chips { display: flex; flex-wrap: wrap; align-items: center; }
 #book summary { cursor: pointer; padding: 3px 0; }
+.guestonly, .guest .noguest, .guest [data-t=radio], .guest [data-t=dw], .guest [data-t=net], .guest [data-t=notify] { display: none; } .guest .guestonly { display: revert; } .guest span.wb-tab.guestonly { display: inline-block; }
+.newpw { font-family: ui-monospace, Consolas, monospace; background: #fff; border: 1px solid #808080; padding: 6px 8px; margin: 6px 0; user-select: all; overflow-wrap: anywhere; line-height: 1.6; }
 .wstep { display: flex; gap: 10px; margin: 8px 0 12px; } .wstep > div { flex: 1; min-width: 0; } .wstep > div > div { margin-top: 5px; line-height: 1.5; } .wnum { flex: 0 0 24px; height: 24px; border-radius: 50%; background: #0a246a; color: #fff; text-align: center; line-height: 24px; font-weight: bold; }
 .copy { font-family: ui-monospace, Consolas, monospace; min-width: 0; user-select: text; max-width: 100%; overflow-wrap: anywhere; } input.tok { flex: 1 1 200px; min-width: 0; }
 #p-notify .row.unit { height: auto; }
@@ -174,7 +176,7 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     </div>
   </div>
   <div class="wb-tabs" id="tabs">
-    <span class="wb-tab active" data-t="map">Mapa</span><span class="wb-tab" data-t="msgs">Mensajes</span><span class="wb-tab" data-t="ssid">SSID</span><span class="wb-tab" data-t="stats">Estadísticas</span><span class="wb-tab" data-t="radio">Radio</span>
+    <span class="wb-tab active" data-t="map">Mapa</span><span class="wb-tab" data-t="msgs">Mensajes</span><span class="wb-tab guestonly" data-t="mine">Mi estación</span><span class="wb-tab" data-t="ssid">SSID</span><span class="wb-tab" data-t="stats">Estadísticas</span><span class="wb-tab" data-t="radio">Radio</span>
     <span class="wb-tab" data-t="dw">Direwolf</span><span class="wb-tab" data-t="audio">Audio</span>
     <span class="wb-tab" data-t="net">Red</span><span class="wb-tab" data-t="notify">Avisos</span><span class="wb-tab" data-t="events">Eventos</span><span class="wb-tab" data-t="logs">Logs</span>
   </div>
@@ -244,6 +246,12 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
     <!-- RED -->
     <div class="pane" id="p-net"><div class="scroll"><table class="kv" id="n-table"></table></div></div>
 
+    <!-- MI ESTACIÓN (invitados) -->
+    <div class="pane" id="p-mine"><div class="scroll">
+      <div class="wb-group"><span class="lg">Cómo te oye esta estación</span><div class="xscroll" id="g-heard"></div></div>
+      <div class="wb-group"><span class="lg">Tu acceso</span><div class="unit" id="g-lim"></div><div class="row"><button id="g-trail">Ver mis posiciones</button><button id="g-write">Enviarme un mensaje</button></div></div>
+    </div></div>
+
     <!-- AVISOS -->
     <div class="pane" id="p-notify"><div class="scroll"><div class="cols">
       <div class="wb-group"><span class="lg">Qué avisar</span>
@@ -260,6 +268,12 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
         <div class="row"><button id="n-push" disabled>Activar en este dispositivo</button><button id="n-install" style="display:none">Instalar como aplicación</button></div>
         <div class="unit" id="n-pwhy"></div><div class="msg" id="n-pmsg"></div><div id="n-subs"></div></div>
       <div class="wb-group"><span class="lg">Telegram</span><div id="n-tg"></div><div class="msg" id="n-tmsg"></div></div>
+      <div class="wb-group" id="n-gbox" style="display:none"><span class="lg">Invitados</span>
+        <div class="unit">Consultan el mapa, el histórico, el audio y el log de Direwolf, sin ver ni tocar la configuración. De los mensajes solo ven los suyos, y solo pueden enviárselos a sí mismos<span id="n-glim"></span>. Salen al aire con tu indicativo.</div>
+        <div id="n-gl"></div>
+        <div class="row"><input type="text" id="n-gcall" class="w-s" placeholder="indicativo" maxlength="9" autocapitalize="characters"><button id="n-gweb">Acceso web</button><button id="n-gadd">Invitar por Telegram</button></div>
+        <div id="n-gnew"></div>
+        <div class="msg" id="n-gmsg"></div></div>
       <div class="wb-group"><span class="lg">Digipeaters vigilados</span><div class="unit">Los que se oyen con regularidad sin intermediarios. El plazo se ajusta solo a lo habitual de cada uno.</div><div class="xscroll" id="n-digis"></div></div>
       <div class="wb-group"><span class="lg">Copia de seguridad</span><div class="unit" id="n-bk"></div><div id="n-bkl"></div>
         <div class="row"><button id="n-bkrun">Hacer una ahora</button></div><div class="msg" id="n-bkmsg"></div></div>
@@ -277,21 +291,21 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
           <label><input type="checkbox" id="msgme"> solo para mí</label><label><input type="checkbox" id="msgack"> ver ack</label><label title="Pitido y aviso cuando llega un mensaje para esta estación"><input type="checkbox" id="msgsound" checked> 🔔 aviso con sonido</label></div>
         <div class="logbox sunken" id="msglog"></div>
         <div class="row" id="txbox" style="display:none">
-          <input type="text" id="tx-to" placeholder="Para (indicativo)" class="w-s" maxlength="9" autocapitalize="characters">
+          <input type="text" id="tx-to" list="tx-list" placeholder="Para (indicativo)" class="w-s" maxlength="9" autocapitalize="characters">
           <input type="text" id="tx-text" placeholder="mensaje APRS (sin acentos ni { | ~)" maxlength="67">
-          <select id="tx-via" class="w-s" title="Por dónde salen los mensajes, sus reintentos y los ack"><option value="rf">por radio</option><option value="is">por Internet</option><option value="both">por ambas</option></select>
+          <datalist id="tx-list"></datalist><select id="tx-via" class="w-s noguest" title="Por dónde salen los mensajes, sus reintentos y los ack"><option value="rf">por radio</option><option value="is">por Internet</option><option value="both">por ambas</option></select>
           <button id="tx-send">Enviar mensaje</button>
-          <button id="tx-status" title="Envía el texto como estado (>)">Estado</button>
-          <button id="tx-pos" title="Envía tu posición fija; el texto es el comentario">Posición</button>
+          <button id="tx-status" class="noguest" title="Envía el texto como estado (>)">Estado</button>
+          <button id="tx-pos" class="noguest" title="Envía tu posición fija; el texto es el comentario">Posición</button>
         </div>
-        <details id="book" style="display:none"><summary>Agenda y textos</summary>
+        <details id="book" class="noguest" style="display:none"><summary>Agenda y textos</summary>
           <div class="chips"><span class="unit">Para:&nbsp;</span><span id="bk-calls" class="chips"></span></div>
           <div class="chips"><span class="unit">Textos:&nbsp;</span><span id="bk-texts" class="chips"></span><span class="chip"><button id="bk-edit">Editar</button></span><span id="bk-msg" class="msg err"></span></div>
           <div class="row" id="bk-form" style="display:none"><input type="text" id="bk-call" class="w-s" placeholder="indicativo" maxlength="9" autocapitalize="characters"><input type="text" id="bk-name" class="w-s" placeholder="nombre" maxlength="30"><button id="bk-addc">Añadir a la agenda</button>
             <input type="text" id="bk-text" class="w-m" placeholder="texto nuevo" maxlength="67"><button id="bk-addt">Añadir texto</button></div>
         </details>
         <div class="row unit"><span id="tx-count"></span><span id="tx-info"></span>
-          <label id="ackbox" style="display:none" title="Responde con ack a los mensajes con número recibidos para esta estación (transmite por radio)"><input type="checkbox" id="tx-autoack"> ack automático</label></div>
+          <label id="ackbox" class="noguest" style="display:none" title="Responde con ack a los mensajes con número recibidos para esta estación (transmite por radio)"><input type="checkbox" id="tx-autoack"> ack automático</label></div>
       </div>
     </div>
 
@@ -416,6 +430,8 @@ document.querySelectorAll(".md .back").forEach(b => b.onclick = () => openDetail
 
 // ---- estado general ----
 let own = null, control = false, lastStatus = null;
+const GUEST = document.documentElement.dataset.guest || "";      // indicativo del invitado: consulta sin tocar nada (lo impone el servidor)
+let gTarget = GUEST;
 async function pollStatus() {
   try {
     const s = lastStatus = await getJSON("/api/status");
@@ -434,10 +450,10 @@ async function pollStatus() {
     mk("radio", s.radio.enabled ? s.radio.connected : null);
     const c = s.counters;
     $("sb-cnt").textContent = `APRS radio ${c.aprs_rx} · Internet ${c.aprs_ig || 0} · subidos ${c.aprs_gated || 0} · tx ${c.aprs_tx} · IP ${c.ip_packets}` + (c.last_aprs ? ` · último APRS hace ${ago(s.now - c.last_aprs)}` : "");
-    $("sb-link").textContent = control ? "link ok" : "solo lectura"; $("sb-link").className = "wb-status-right" + (control ? "" : " bad");
-    const a = s.audio; $("a-state").textContent = a.running ? "capturando" : "en espera"; $("a-dev").textContent = a.device; $("a-n").textContent = a.listeners;
-    $("a-play").disabled = !control || !a.enabled || !!audioEl;
-    if (!control) say("a-msg", "Sin contraseña configurada ([web] password): el audio está desactivado.", false);
+    $("sb-link").textContent = control ? "link ok" : GUEST ? "invitado " + GUEST : "solo lectura"; $("sb-link").className = "wb-status-right" + (control || GUEST ? "" : " bad");
+    const a = s.audio; $("a-state").textContent = a.running ? "capturando" : "en espera"; $("a-dev").textContent = a.device || "—"; $("a-n").textContent = a.listeners;
+    $("a-play").disabled = !(control || GUEST) || !a.enabled || !!audioEl;
+    if (!control && !GUEST) say("a-msg", "Sin contraseña configurada ([web] password): el audio está desactivado.", false);
     else if (!a.enabled) say("a-msg", "Audio desactivado en la configuración ([audio] enabled).", false);
     else if (a.error) say("a-msg", a.error, false);
   } catch (e) { $("sb-link").textContent = "sin enlace"; $("sb-link").className = "wb-status-right bad"; }
@@ -617,6 +633,7 @@ const rawFeed = makeFeed({ box: $("rawlog"), render: r => row(r, null),
   ctl: { q: $("logfilter"), date: $("logdate"), now: $("lognow"), src: $("logsrc"), auto: $("logauto"), paused: $("logpause"), info: $("loginfo"), key: () => $("logsrc").value } });
 
 // ---- mensajes APRS ----
+const isMe = c => c === me || (GUEST && !GUEST.includes("-") && c.startsWith(GUEST + "-"));
 let conv = "", convMeta = null, me = "", msgOldest = 0, msgNewest = 0, msgLoading = false, msgDone = false, convSig = "";
 const TX_STATUS = {pending: "⏳ enviado (%×), esperando confirmación…", sent: "✓ enviado", acked: "✓ entregado (confirmado)",
   rejected: "✗ rechazado por el destinatario", failed: "✗ sin confirmación tras %× envíos"};
@@ -644,7 +661,7 @@ function stepsNode(m) {
 }
 const msgSig = m => [m.status || "", m.tries || "", m.stages || ""].join("|");
 function msgNode(m) {
-  const mine = me && m.src === me, d = el("div", "bubble" + (mine ? " mine" : "") + (m.kind === "ack" || m.kind === "rej" ? " dim" : ""));
+  const mine = me && isMe(m.src), d = el("div", "bubble" + (mine ? " mine" : "") + (m.kind === "ack" || m.kind === "rej" ? " dim" : ""));
   const head = el("div", "t", new Date(m.ts * 1000).toLocaleString() + "  " + m.src + " → " + m.dest + (m.heard > 1 ? "  ×" + m.heard : "") + (m.gateway ? "  (IGate " + m.gateway + ")" : "") + (m.msgno ? "  #" + m.msgno : ""));
   d.append(head, el("div", "", m.kind === "ack" ? "✓ confirmado " + m.text.slice(3) : m.kind === "rej" ? "✗ rechazado " + m.text.slice(3) : m.text));
   if (m.kind !== "ack" && m.kind !== "rej") {
@@ -683,7 +700,7 @@ async function selectConv(c, title) {
   conv = c; $("thread-title").textContent = c ? title : "Todos los mensajes";
   document.querySelectorAll("#convlist .st").forEach(n => n.classList.toggle("sel", n.dataset.conv === c));
   const meta = c && !c.startsWith("BLN:") ? c.split("|").find(x => x !== me) : "";
-  if (meta) $("tx-to").value = meta;
+  if (GUEST) $("tx-to").value = gTarget; else if (meta) $("tx-to").value = meta;
   const box = $("msglog"); box.replaceChildren(); msgOldest = msgNewest = 0; msgDone = false; await olderMsgs(true);
 }
 async function olderMsgs(initial) {
@@ -740,7 +757,7 @@ async function pollMine() {
 async function loadTx() {
   txInfo = await getJSON("/api/tx");
   const on = txInfo.enabled && txInfo.control;
-  $("txbox").style.display = $("book").style.display = on ? "" : "none";
+  $("txbox").style.display = on ? "" : "none"; $("book").style.display = on && !GUEST ? "" : "none";
   $("tx-info").textContent = !txInfo.control ? "Solo lectura: define [web] password para poder transmitir."
     : !txInfo.enabled ? "Transmisión desactivada ([tx] enabled en rfnetd.conf). Se guardan los mensajes APRS recibidos; las copias repetidas se agrupan en «×N»."
     : (txInfo.blocked ? "⚠ No se puede transmitir ahora: " + txInfo.blocked + ". " : "") +
@@ -749,7 +766,7 @@ async function loadTx() {
   if (document.activeElement !== $("tx-via")) $("tx-via").value = txInfo.via;
   for (const o of $("tx-via").options) o.disabled = o.value !== "rf" && !!txInfo.aprsis_blocked;
   $("tx-via").title = txInfo.aprsis_blocked ? "Internet no disponible: " + txInfo.aprsis_blocked : "Por dónde salen los mensajes, sus reintentos y los ack";
-  $("ackbox").style.display = on ? "" : "none"; $("tx-autoack").checked = !!txInfo.auto_ack;
+  $("ackbox").style.display = on && !GUEST ? "" : "none"; $("tx-autoack").checked = !!txInfo.auto_ack;
   [ "tx-send", "tx-status", "tx-pos" ].forEach(i => $(i).disabled = !!txInfo.blocked);
   document.querySelectorAll("[data-tx]").forEach(b => b.disabled = !on || !!txInfo.blocked);
   $("tx-count").style.display = on ? "" : "none";
@@ -794,7 +811,7 @@ async function liveMsgs() {
   for (const m of d.rows) {
     msgNewest = Math.max(msgNewest, m.id);
     const inConv = !conv || m.conv === conv, vis = $("msgack").checked || (m.kind !== "ack" && m.kind !== "rej");
-    if (inConv && vis && !$("msgq").value && (!$("msgme").checked || m.dest === me)) box.appendChild(msgNode(m));
+    if (inConv && vis && !$("msgq").value && (!$("msgme").checked || isMe(m.dest))) box.appendChild(msgNode(m));
   }
   if (stick) box.scrollTop = box.scrollHeight;
   convSig = ""; loadConvs();
@@ -1208,7 +1225,8 @@ async function tick() {
   if (tab === "ssid") jobs.push(pollSsids(false), pollSsidDetail());
   if (tab === "stats") jobs.push(pollStats(false));
   if (tab === "notify") jobs.push(pollNotify(false));
-  if (tab === "radio" || !radioSel) jobs.push(pollRadio());
+  if (tab === "mine") jobs.push(pollGuest());
+  if (!GUEST && (tab === "radio" || !radioSel)) jobs.push(pollRadio());
   if (tab === "dw") jobs.push(loadDw(false));
   if (tab === "net") jobs.push(pollNet());
   await Promise.allSettled(jobs);

@@ -9,6 +9,7 @@ from unittest import mock
 from rfnetd import notify, webpush
 from rfnetd.backup import Backup
 from rfnetd.bot import Alerts, Bot
+from rfnetd.guests import Guests
 from rfnetd.config import Config
 from rfnetd.history import History
 from rfnetd.pipeline import Hub
@@ -39,7 +40,7 @@ class FakeTelegram:
             return {"username": "mi_bot"}
         if method == "getUpdates":
             return [u for u in self.updates if u["update_id"] >= p.get("offset", 0)]
-        if method in ("setMyCommands", "answerCallbackQuery"):
+        if method in ("setMyCommands", "deleteMyCommands", "answerCallbackQuery"):
             return True
         if self.fail:
             self.fail -= 1
@@ -234,6 +235,7 @@ class BotTests(StationCase):
         self.tx.blocked.return_value = None
         self.al = self.n.alerts = self.hub.alerts = Alerts(self.n, self.hub.store)
         self.b = self.n.bot = Bot(self.cfg, self.hub, self.hist, self.hub.store, self.stats, self.tx, self.n, self.al, self.w, None, None)
+        self.g = self.n.guests = self.b.guests = Guests(self.cfg, self.hub, self.n, self.b)
         self.hub.notifier = self.n
         self.out = []
         self.n._enqueue = lambda m, only=None: self.out.append(m["title"] + "|" + m["text"])
@@ -303,7 +305,7 @@ class BotTests(StationCase):
         self.tx.send_message.assert_called_once_with("EA1AAA-7", "si, te copio")
         self.assertEqual(self.b.results(), [])
         self.hist.settle_tx("EA1AAA-7", "1", "acked")
-        self.assertEqual(self.b.results(), ["✅ EA1AAA-7 ha confirmado: si, te copio"])
+        self.assertEqual(self.b.results(), [(None, "✅ EA1AAA-7 ha confirmado: si, te copio")])
         self.assertFalse(self.b.waiting)
         self.tx.blocked.return_value = "radio no conectada"
         self.assertIn("radio no conectada", self.say("/enviar EA1AAA-7 hola"))
@@ -319,6 +321,168 @@ class BotTests(StationCase):
             self.assertTrue(wait(lambda: len(self.tg.sent) >= 3))
         self.assertEqual({c for c, _ in self.tg.sent}, {42})
         self.assertEqual([t.split("\n")[0][:12] for _, t in self.tg.sent[:3]], ["🔔 Te avisaré"[:12], "Tus alertas:", "Alerta de EA"])
+
+    def guest(self, call="EA1KBB", chat=77):
+        url = self.say("/invitar " + call).split("\n")[1]
+        self.assertIn("alta", self.g.join(url.split("start=")[1], {"id": chat, "first_name": "Luis", "username": "kbb"}))
+        return self.g.by_chat(chat)
+
+    def test_guest_invitation(self):
+        code = self.say("/invitar ea1kbb").split("\n")[1].split("start=")[1]
+        self.assertIsNone(self.g.join("gfalso", {"id": 1}))
+        self.assertTrue(self.g.join(code, {"id": 77, "first_name": "Luis"}))
+        self.assertIsNone(self.g.join(code, {"id": 78}))                                     # de un solo uso
+        self.assertIn("Invitación aceptada", self.out[-1])
+        self.assertEqual(notify.Notifier(self.n.path, self.hub).data["guests"][0]["call"], "EA1KBB")
+        code = self.say("/invitar EA1CAD").split("\n")[1].split("start=")[1]
+        self.g.invites[code] = ("EA1CAD", time.time() - 1)
+        self.assertIsNone(self.g.join(code, {"id": 79}))                                     # caducada
+        self.assertIn("✗", self.say("/invitar N0CALL-7"))
+        self.assertIn("ya no tiene acceso", self.b.callback(self.b.handle("/usuarios")[1][0][0][1]))
+        self.assertIsNone(self.g.by_chat(77))
+
+    def test_guest_sees_only_own_data(self):
+        g = self.guest()
+        for ln in ("[0.3] EA1KBB-7>APRS,EA1D-3*::EA1ZZZ   :lo mío{1", "[0.3] EA1AAA>APRS::EA1ZZZ   :ajeno{1", "[0.3] EA1KBBX>APRS::EA1ZZZ   :parecido{1",
+                   "[0.3] EA1KBB-7>APRS:!4100.00N/00300.00W>x", "[0.3] EA1AAA>APRS:!4200.00N/00300.00W>x"):
+            self.hub.ingest("direwolf", ln)
+        ask = lambda t: self.g.handle(g, t)[0]
+        for t in ("/mensajes", "/mensajes EA1AAA", "/mensajes todos"):
+            self.assertIn("lo mío", ask(t))
+            self.assertNotIn("ajeno", ask(t))
+            self.assertNotIn("parecido", ask(t))
+        self.assertIn("EA1KBB-7", ask("/donde"))
+        self.assertIn("EA1AAA", ask("/donde EA1AAA"))
+        self.assertIn("EA1KBB-7", ask("/estado"))
+        for t in ("/alertas", "/usuarios", "/invitar EA1KBB", "/silencio 1d", "hola"):      # órdenes del dueño: solo la ayuda
+            self.assertEqual(ask(t), self.g.help())
+        self.al.add("EA1XYZ", ["msg"])
+        for d in ("del:EA1XYZ", "guest:77", "tx:x", ""):
+            self.assertIn("caducado", self.g.callback(g, d))
+        self.assertEqual((len(self.al.list()), len(self.g.rows())), (1, 1))
+
+    def test_guest_sends_only_to_self_with_limits(self):
+        g, other = self.guest(), self.guest("EA1OTR", 88)
+        self.hub.ingest("direwolf", "[0.3] EA1KBB-7>APRS:>hola")
+        self.tx.send_message.return_value = {"id": None, "msgno": "1"}
+        self.assertIn("Solo puedes", self.g.handle(g, "/enviar EA1AAA hola")[0])
+        text, bt = self.g.handle(g, "/enviar ¡hola!")
+        self.assertIn("Para EA1KBB-7: hola!", text)                                         # el último SSID oído
+        self.assertIn("caducado", self.g.callback(other, bt[0][0][1]))                       # el botón de otro no vale
+        self.assertIn("caducado", self.b.callback(bt[0][0][1]))
+        self.assertIn("Enviado", self.g.callback(g, bt[0][0][1]))
+        self.tx.send_message.assert_called_once_with("EA1KBB-7", "hola!")
+        self.assertIn("espera", self.g.handle(g, "/enviar otra")[0])
+        now = time.time()
+        g["sent"] = [now - 3000, now - 2000, now - 1000]
+        self.assertIn("3 mensajes por hora", self.g.handle(g, "/enviar otra")[0])
+        g["sent"] = [now - 80000 + i * 5000 for i in range(10)]
+        self.assertIn("10 mensajes al día", self.g.handle(g, "/enviar otra")[0])
+        g["sent"], other["sent"] = [], [now - 500 - i for i in range(6)]
+        self.assertIn("todos los envíos", self.g.handle(g, "/enviar otra")[0])
+        other["sent"] = []
+        _, bt = self.g.handle(g, "/enviar EA1KBB-9 otra")
+        g["sent"] = [now - 10]                                                               # el límite se mira también al confirmar
+        self.assertIn("espera", self.g.callback(g, bt[0][0][1]))
+        self.assertEqual(self.tx.send_message.call_count, 1)
+        self.assertFalse(any(self.g.flood(5) for _ in range(15)))
+        self.assertTrue(self.g.flood(5))
+
+    def test_guest_web_and_telegram_share_limits(self):
+        g = self.guest()
+        new = self.g.add_web("ea1kbb")
+        w = self.g.login("ea1kbb", new["password"])
+        self.assertEqual(w["call"], "EA1KBB")
+        self.assertIsNone(self.g.login("EA1KBB", new["password"] + "x"))
+        self.assertNotIn(new["password"], open(self.n.path).read())
+        self.assertNotIn("pw", json.dumps(self.n.status()["guests"]["rows"]))
+        w["sent"] = [time.time() - 10]
+        self.assertIn("espera", self.g.handle(g, "/enviar hola")[0])
+        self.assertIsNone(self.g.login("EA1KBB", self.g.add_web("EA1KBB")["password"][:-1]))
+        self.assertIsNone(self.g.login("EA1KBB", new["password"]))                            # renovar anula la anterior
+        self.assertEqual(len(self.g.status()["rows"]), 2)
+
+    def test_guest_web_access(self):
+        import base64
+        import queue
+        import urllib.error
+        import urllib.request
+        from rfnetd.web import make_server
+
+        def chunks():
+            q = queue.Queue()
+            for c in (b"mp3", None):
+                q.put(c)
+            return q
+        self.cfg.cp.set("web", "bind", "127.0.0.1"); self.cfg.cp.set("web", "port", "0"); self.cfg.cp.set("web", "password", "clave")
+        parts = [mock.Mock() for _ in range(4)]
+        for p in parts:              # el audio es uno de ellos
+            p.enabled = True
+            p.subscribe.side_effect = lambda: chunks()
+        srv = make_server(self.cfg, self.hub, self.hub.store, *parts, self.hist, self.tx, self.stats, self.n, self.w, mock.Mock())
+        import threading
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        pw = self.g.add_web("EA1KBB")["password"]
+        for ln in ("[0.3] EA1KBB-7>APRS::EA1ZZZ   :lo mio{1", "[0.3] EA1AAA>APRS::EA1ZZZ   :ajeno{1", "[0.3] EA1KBB-7>APRS:!4100.00N/00300.00W>x"):
+            self.hub.ingest("direwolf", ln)
+
+        def req(path, body=None, user="EA1KBB", password=pw):
+            h = {"Authorization": "Basic " + base64.b64encode((user + ":" + password).encode()).decode(), "Content-Type": "application/json", "X-Requested-With": "rfnetd"}
+            try:
+                with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d%s" % (srv.server_address[1], path), json.dumps(body).encode() if body is not None else None, h), timeout=5) as r:
+                    return r.status, r.read().decode(errors="replace")
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        for p in ("/api/notify", "/api/book", "/api/direwolf", "/api/network", "/api/radio", "/api/audio", "/x", "/api/notify/", "//api/notify"):
+            self.assertEqual(req(p)[0], 403, p)
+        for p in ("/api/tx", "/api/notify", "/api/radio", "/api/direwolf", "/api/backup", "/api/book", "/api/guest"):
+            for act in ("status", "position", "via", "auto_ack", "stop", "guest_web", "run"):
+                self.assertEqual(req(p, {"action": act, "text": "x", "value": "is", "call": "EA1KBB"})[0], 403, p)
+        self.tx.send_message.assert_not_called()
+        for p in ("/api/stations", "/api/stats", "/api/far", "/api/coverage", "/api/ssids", "/api/positions?base=EA1AAA", "/extra.js", "/leaflet/leaflet.min.js", "/symbols/aprs-symbols-48-0.png"):
+            self.assertEqual(req(p)[0], 200, p)
+        # mensajes: solo los suyos, pida lo que pida
+        for p in ("/api/messages", "/api/messages?peer=EA1AAA&base=EA1AAA", "/api/messages?conv=EA1AAA|EA1ZZZ", "/api/messages?ids=1,2,3", "/api/messages?after=-1", "/api/messages?q=ajeno", "/api/conversations"):
+            code, d = req(p)
+            self.assertEqual(code, 200)
+            self.assertNotIn("ajeno", d, p)
+        self.assertIn("lo mio", req("/api/messages")[1])
+        self.assertIn("EA1KBB-7", req("/api/conversations")[1])
+        self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS::EA1KBB-7 :para ti{3")
+        self.assertEqual([m["text"] for m in json.loads(req("/api/messages?to=EA1AAA")[1])["rows"]], ["para ti"])
+        self.assertEqual(req("/stream"), (200, "mp3"))
+        self.assertEqual(req("/stream", password="mala")[0], 401)
+        # registros: solo Direwolf
+        self.hub.log("secreto de configuracion")
+        for p in ("/api/logs?src=rfnetd", "/api/events", "/api/history/raw?src=rfnetd", "/api/history/events?src=rfnetd", "/api/history/raw?src=rfnetd&q=secreto", "/api/history/events?q=secreto"):
+            code, d = req(p)
+            self.assertEqual((code, "secreto" in d), (200, False), p)
+        self.assertIn("lo mio", req("/api/logs")[1])
+        page = req("/")[1]
+        self.assertIn('data-guest="EA1KBB"', page)
+        self.assertNotIn("data-guest=", req("/", user="admin", password="clave")[1])
+        self.assertEqual(req("/api/guest", user="admin", password="clave")[0], 404)
+        self.assertEqual(req("/api/guest", password="mala")[0], 401)
+        send = lambda to: req("/api/tx", {"action": "message", "to": to, "text": "hola"})[0]
+        self.tx.status.return_value = {"enabled": True, "me": "N0CALL-5", "path": [], "tocall": "X", "via": "rf", "max_text": 67}
+        self.tx.send_message.return_value = {"id": None, "msgno": "1"}
+        self.assertEqual([send("EA1AAA"), send("EA1KBB-7"), send("EA1KBB-7")], [429, 200, 429])
+        self.tx.send_message.assert_called_once_with("EA1KBB-7", "hola")
+        self.g.remove(self.g.status()["rows"][0]["id"])
+        self.assertEqual(req("/api/guest")[0], 401)
+
+    def test_guest_through_telegram(self):
+        code = self.say("/invitar EA1KBB").split("\n")[1].split("start=")[1]
+        msg = lambda i, chat, text: {"update_id": i, "message": {"message_id": i, "date": time.time(), "text": text, "chat": {"id": chat, "type": "private"}}}
+        self.tg.updates = [msg(1, 666, "/mensajes"), msg(2, 77, "/start " + code), msg(3, 77, "/avisos si"), msg(4, 666, "/start " + code), msg(5, 666, "/estado")]
+        self.n.start()
+        self.assertTrue(wait(lambda: len(self.tg.sent) >= 2))
+        self.hub.ingest("direwolf", "[ig>tx] EA1AAA>APRS,TCPIP*::EA1KBB-7 :para ti{1")
+        self.hub.ingest("direwolf", "[ig>tx] EA1AAA>APRS,TCPIP*::EA1ZZZ   :para otro{2")
+        self.assertTrue(wait(lambda: len(self.tg.sent) >= 3))
+        self.assertEqual({c for c, _ in self.tg.sent}, {77})
+        self.assertEqual(self.tg.sent[-1][1], "✉️ EA1AAA → EA1KBB-7\npara ti")
 
     def test_mute(self):
         del self.n._enqueue

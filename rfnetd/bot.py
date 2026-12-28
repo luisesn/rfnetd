@@ -24,6 +24,8 @@ COMMANDS = (
     ("oidas", "últimas estaciones oídas por radio"),
     ("lejanas", "las más lejanas por radio: /lejanas [días]"),
     ("estado", "estado de la estación"),
+    ("invitar", "dar acceso a otra estación solo a lo suyo: /invitar EA1ABC"),
+    ("usuarios", "ver y quitar invitados"),
     ("silencio", "pausar los avisos: /silencio 2h, /silencio no"),
     ("ayuda", "lista de órdenes"),
 )
@@ -112,8 +114,9 @@ class Bot:
         self.notifier, self.alerts, self.watch, self.sup, self.radio = notifier, alerts, watch, sup, radio
         self.me = cfg.get("station", "callsign").upper()
         self.lat, self.lon = cfg.float("station", "lat"), cfg.float("station", "lon")
+        self.guests = None       # lo pone __main__
         self.confirm = {}        # id -> (destino, texto, instante)
-        self.waiting = {}        # mensaje enviado desde aquí -> hasta cuándo se espera su confirmación
+        self.waiting = {}        # mensaje enviado desde aquí -> (hasta cuándo se espera su confirmación, conversación o None si es la del dueño)
 
     # --- entrada ---
     def handle(self, text, reply=""):
@@ -155,6 +158,9 @@ class Bot:
         kind, _, arg = (data or "").partition(":")
         if kind == "del":
             return ("Alerta de %s quitada." if self.alerts.remove(arg) else "%s ya no tenía alerta.") % arg
+        if kind == "guest" and self.guests:
+            g = self.guests.remove(arg)
+            return "%s (%s) ya no tiene acceso." % (g["name"], g["call"]) if g else "Ese invitado ya no estaba."
         if kind == "no":
             self.confirm.pop(arg, None)
             return "Envío cancelado."
@@ -168,19 +174,19 @@ class Bot:
                 return "✗ No se ha enviado a %s: %s" % (to, e)
             self.hub.log("Transmisión pedida desde Telegram: mensaje a %s" % to)
             if r.get("id") and r.get("msgno"):
-                self.waiting[r["id"]] = time.time() + 900
+                self.waiting[r["id"]] = (time.time() + 900, None)
             return "📤 Enviado a %s por %s: %s" % (to, self.tx.VIA_NAMES[self.tx.via], text)
         return "Ese botón ya no sirve."
 
     def results(self):
-        """Novedades de lo enviado desde aquí: confirmado, rechazado o sin respuesta."""
+        """Novedades de lo enviado desde aquí (confirmado, rechazado o sin respuesta) -> [(conversación, texto)]"""
         out = []
         for m in self.history.messages_by_ids(list(self.waiting)) if self.waiting else []:
             t = {"acked": "✅ %s ha confirmado: %s", "rejected": "🚫 %s ha rechazado: %s", "failed": "⌛ %s no ha confirmado: %s"}.get(m["status"])
-            if t or time.time() > self.waiting[m["id"]]:
-                self.waiting.pop(m["id"])
+            if t or time.time() > self.waiting[m["id"]][0]:
+                chat = self.waiting.pop(m["id"])[1]
                 if t:
-                    out.append(t % (m["dest"], m["text"]))
+                    out.append((chat, t % (m["dest"], m["text"])))
         return out
 
     # --- órdenes ---
@@ -252,6 +258,21 @@ class Bot:
         self.confirm[key] = (to, text, time.time())
         return ("¿Lo envío por %s como %s?\n\nPara %s: %s" % (self.tx.VIA_NAMES[self.tx.via], self.me, to, text),
                 [[("📤 Enviar", "tx:" + key), ("Cancelar", "no:" + key)]])
+
+    def cmd_invitar(self, arg):
+        if not arg:
+            return "Dime el indicativo, por ejemplo /invitar EA1ABC (todos sus SSID) o /invitar EA1ABC-7."
+        call = arg.split()[0].upper()
+        url = self.guests.invite(call)
+        return "👤 Envía este enlace a %s:\n%s\n\nVale 24 horas y para una sola persona. Quien lo abra podrá hacer consultas, ver los mensajes de %s y enviarse hasta %d por hora, que salen con tu indicativo %s." % (
+            call, url, call, self.guests.hour, self.me)
+
+    def cmd_usuarios(self, arg):
+        rows = self.guests.status()["rows"]
+        if not rows:
+            return "No hay invitados. Añade uno con /invitar EA1ABC."
+        return ("Invitados:\n" + "\n".join("· %s: %s, %d envíos en 24 h" % (g["call"], g["name"], g["today"]) for g in rows),
+                [[("Quitar %s (%s)" % (g["call"], g["name"][:20]), "guest:" + g["id"])] for g in rows])
 
     def _where(self, lat, lon):
         if not (self.lat or self.lon):

@@ -7,6 +7,7 @@ import traceback
 from . import aprs
 from .backup import Backup
 from .bot import Alerts, Bot
+from .guests import Guests
 from .notify import Notifier
 from .watch import Watcher
 from .audio import Streamer
@@ -51,6 +52,7 @@ def main():
     watch.sup, watch.radio, hub.watch = sup, radio, watch
     alerts = notifier.alerts = hub.alerts = Alerts(notifier, store)
     notifier.bot = Bot(cfg, hub, history, store, stats, tx, notifier, alerts, watch, sup, radio)
+    notifier.guests = notifier.bot.guests = Guests(cfg, hub, notifier, notifier.bot)
     stop = threading.Event()
 
     if n:

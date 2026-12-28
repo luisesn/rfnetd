@@ -435,11 +435,22 @@ class History:
         return self._page("events", "id AS seq, ts, src, level, text, call", ["src = ?"] if src else [],
                           [src] if src else [], before, until, q, limit, ["text"])
 
-    def conversations(self, limit=200):
+    @staticmethod
+    def _who(peer, base):
+        """Condición «de o para» una estación (peer) o cualquiera de sus SSID (base)."""
+        if peer:
+            return ["(src = ? OR dest = ?)"], [peer, peer]
+        if base:
+            like = _like(base)[1:-1] + "-%"
+            return ["(src = ? OR dest = ? OR src LIKE ? ESCAPE '\\' OR dest LIKE ? ESCAPE '\\')"], [base, base, like, like]
+        return [], []
+
+    def conversations(self, limit=200, peer="", base=""):
+        who, args = self._who(peer, base)
         rows = self._read((
             "SELECT m.conv, c.n, c.last_id, m.ts, m.src last_src, m.text last_text FROM "
-            "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' "
-            "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id ORDER BY c.last_id DESC", (limit,)))[0]
+            "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' " + "".join(" AND " + w for w in who) + " "
+            "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id ORDER BY c.last_id DESC", args + [limit]))[0]
         for r in rows:
             conv = r["conv"]
             r["bulletin"] = conv.startswith("BLN:")
@@ -447,17 +458,14 @@ class History:
         return rows
 
     def messages(self, conv="", before=0, after=0, q="", limit=100, to="", peer="", base="", noack=False):
-        where, args = [], []
-        if peer:
-            where.append("(src = ? OR dest = ?)"); args += [peer, peer]
-        elif base:
-            like = _like(base)[1:-1] + "-%"
-            where.append("(src = ? OR dest = ? OR src LIKE ? ESCAPE '\\' OR dest LIKE ? ESCAPE '\\')"); args += [base, base, like, like]
+        where, args = self._who(peer, base)
         if noack:
             where.append("kind NOT IN ('ack', 'rej')")
         if conv:
             where.append("conv = ?"); args.append(conv)
-        if to:
+        if to.endswith("*"):       # todos los SSID de un indicativo
+            where.append("(dest = ? OR dest LIKE ? ESCAPE '\\')"); args += [to[:-1], _like(to[:-1])[1:-1] + "-%"]
+        elif to:
             where.append("dest = ?"); args.append(to)
         if after:
             where.append("id > ?"); args.append(after)

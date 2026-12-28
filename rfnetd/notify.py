@@ -53,7 +53,7 @@ class Notifier:
         self.path, self.hub, self.contact = path, hub, contact
         self.lock = threading.Lock()
         self.tg = Telegram()
-        self.data = {"kinds": {k: True for k in KINDS}, "telegram": {}, "vapid": None, "subs": [], "alerts": [], "mute": 0}
+        self.data = {"kinds": {k: True for k in KINDS}, "telegram": {}, "vapid": None, "subs": [], "alerts": [], "guests": [], "mute": 0}
         try:
             with open(path) as f:
                 saved = json.load(f)
@@ -64,7 +64,7 @@ class Notifier:
         self.pairing = None          # {"code", "until", "error"}
         self.last_error = {}         # canal -> texto
         self.stop_evt = threading.Event()
-        self.bot = self.alerts = None        # los pone __main__
+        self.bot = self.alerts = self.guests = None        # los pone __main__
         self.wake = threading.Event()        # hay token o código nuevos: no esperar
         self.q = queue.Queue()
         threading.Thread(target=self._worker, daemon=True, name="notify").start()
@@ -84,6 +84,10 @@ class Notifier:
     def alert(self, title, text, tab, tag):
         """Alerta creada a propósito por el usuario: no depende de los tipos de aviso marcados."""
         self._enqueue({"title": title, "text": text, "tab": tab, "tag": tag})
+
+    def to_chat(self, chat, text):
+        """Mensaje a la conversación de un invitado."""
+        self.q.put((time.time(), 0, "telegram", chat, {"title": text, "text": ""}))
 
     def muted(self):
         """Hasta cuándo están en pausa los avisos de Telegram, o 0."""
@@ -129,8 +133,10 @@ class Notifier:
             tg = dict(self.data["telegram"])
             sub = next((s for s in self.data["subs"] if s["endpoint"] == ep), None)
         if channel == "telegram":
+            if ep and not any(g["chat"] == ep for g in self.data["guests"]):
+                return       # se dio de baja mientras tanto
             if tg.get("chat"):
-                self.tg.call(tg["token"], "sendMessage", chat_id=tg["chat"], text=("%s\n%s" % (msg["title"], msg["text"])).strip())
+                self.tg.call(tg["token"], "sendMessage", chat_id=ep or tg["chat"], text=("%s\n%s" % (msg["title"], msg["text"])).strip())
         elif sub:
             try:
                 webpush.send(sub, msg, self._vapid(), self.contact)
@@ -232,17 +238,25 @@ class Notifier:
                     self.hub.log("Bot de Telegram: %s: %s" % (type(e).__name__, e), "error")
             if self.bot and self.bot.waiting:
                 try:
-                    for text in self.bot.results():
-                        self._enqueue({"title": text, "text": "", "tab": "msgs", "tag": "tx"}, "telegram")
+                    for chat, text in self.bot.results():
+                        if chat:
+                            self.to_chat(chat, text)
+                        else:
+                            self._enqueue({"title": text, "text": "", "tab": "msgs", "tag": "tx"}, "telegram")
                 except Exception as e:  # noqa: BLE001
                     self.hub.log("Bot de Telegram: %s: %s" % (type(e).__name__, e), "error")
             if not hold:
                 self.stop_evt.wait(2)
 
     def _menu(self, token):
-        if self.bot:
-            from .bot import COMMANDS
-            self.tg.call(token, "setMyCommands", commands=[{"command": c, "description": d[:200]} for c, d in COMMANDS])
+        """El menú de órdenes de cada conversación; quien no está dado de alta no ve ninguno."""
+        from . import bot, guests
+        self.tg.call(token, "deleteMyCommands")
+        for chat, cmds in [(self.data["telegram"]["chat"], bot.COMMANDS)] + [(g["chat"], guests.COMMANDS) for g in self.data["guests"]]:
+            try:
+                self.tg.call(token, "setMyCommands", scope={"type": "chat", "chat_id": chat}, commands=[{"command": c, "description": d[:200]} for c, d in cmds])
+            except Permanent:
+                pass         # un invitado que ha bloqueado el bot
 
     def _update(self, token, u):
         cb = u.get("callback_query")
@@ -259,15 +273,42 @@ class Notifier:
             return
         with self.lock:
             mine = self.data["telegram"].get("token") == token and chat.get("id") is not None and chat.get("id") == self.data["telegram"].get("chat")
-        if not mine or not self.bot:      # cualquiera puede escribir al bot: solo se atiende a la conversación vinculada
+        if not mine:
+            return self._guest(token, chat, cb, m, text)
+        if not self.bot:
             return
         if cb:
             self.tg.call(token, "answerCallbackQuery", callback_query_id=cb["id"])
             self.tg.call(token, "editMessageText", chat_id=chat["id"], message_id=m["message_id"], text=self.bot.callback(cb.get("data"))[:4000])
         elif time.time() - m.get("date", time.time()) < 600:      # órdenes atrasadas (servicio parado): se descartan
-            out, buttons = self.bot.handle(text, (m.get("reply_to_message") or {}).get("text", ""))
-            extra = {"reply_markup": {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}} if buttons else {}
-            self.tg.call(token, "sendMessage", chat_id=chat["id"], text=out[:4000], disable_web_page_preview=True, **extra)
+            self._reply(token, chat["id"], *self.bot.handle(text, (m.get("reply_to_message") or {}).get("text", "")))
+
+    def _guest(self, token, chat, cb, m, text):
+        """Cualquiera puede escribir al bot: solo se atiende a los invitados y a quien trae una invitación válida."""
+        gs = self.guests
+        if not gs or self.data["telegram"].get("token") != token or not self.data["telegram"].get("chat") or chat.get("type", "private") != "private" \
+                or chat.get("id") is None:
+            return
+        g = gs.by_chat(chat["id"])
+        if not cb and text.startswith("/start g"):
+            hello = gs.join(text[7:], chat)
+            if hello:
+                self.tg.call(token, "sendMessage", chat_id=chat["id"], text=hello)
+                self._menu(token)
+                return
+        if not g or gs.flood(chat["id"]):
+            return
+        if cb:
+            self.tg.call(token, "answerCallbackQuery", callback_query_id=cb["id"])
+            self.tg.call(token, "editMessageText", chat_id=chat["id"], message_id=m["message_id"], text=gs.callback(g, cb.get("data"))[:4000])
+        elif time.time() - m.get("date", time.time()) < 600:
+            self._reply(token, chat["id"], *gs.handle(g, text))
+            if gs.by_chat(chat["id"]) is None:       # se ha dado de baja
+                self.tg.call(token, "deleteMyCommands", scope={"type": "chat", "chat_id": chat["id"]})
+
+    def _reply(self, token, chat, text, buttons):
+        extra = {"reply_markup": {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}} if buttons else {}
+        self.tg.call(token, "sendMessage", chat_id=chat, text=text[:4000], disable_web_page_preview=True, **extra)
 
     def forget_telegram(self):
         with self.lock:
@@ -286,6 +327,7 @@ class Notifier:
             return {"kinds": dict(self.data["kinds"]), "alerts": list(self.data["alerts"]), "muted": self.muted(), "push": webpush.AVAILABLE, "key": webpush.b64(key) if key else None,
                     "subs": [{"id": s["endpoint"][-24:], "name": s["name"], "added": s["added"], "error": self.last_error.get(s["endpoint"])}
                              for s in self.data["subs"]],
+                    "guests": self.guests.status() if self.guests else None,
                     "telegram": {"bot": tg.get("bot"), "linked": bool(tg.get("chat")), "name": tg.get("name"),
                                  "code": p["code"] if waiting else None, "error": self.last_error.get("telegram") or (p["error"] if p else None)}}
 
@@ -316,6 +358,12 @@ class Notifier:
             self.alerts.add(str(b.get("call", "")), list(b.get("what") or []))
         elif act == "alert_del":
             self.alerts.remove(str(b.get("call", "")))
+        elif act == "guest_add":
+            self.guests.invite(str(b.get("call", "")))
+        elif act == "guest_del":
+            self.guests.remove(str(b.get("id", "")))
+        elif act == "guest_web":
+            return dict(self.status(), new=self.guests.add_web(str(b.get("call", ""))))
         elif act == "unmute":
             self.mute(0)
         elif act == "test":

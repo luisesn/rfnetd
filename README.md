@@ -102,6 +102,10 @@ Se configuran en la pestaña **Avisos**. Los secretos (token de Telegram y clave
 - **Órdenes del bot** (`/ayuda`): `/mensajes`, `/alerta EA1ABC`, `/alertas`, `/enviar`, `/donde`, `/oidas`, `/lejanas`, `/estado` y
   `/silencio`. También entiende frases («avísame si llegan mensajes de EA1ABC») y contestar a un aviso responde a esa
   estación. Los envíos piden confirmación y respetan los límites de `[tx]`. Solo se atiende a la conversación vinculada.
+- **Invitados**: otra estación puede consultar el mapa, el histórico, las estadísticas, el audio y el log de Direwolf, sin ver ni
+  tocar la configuración; de los mensajes solo ve los suyos y solo puede enviárselos a sí misma, con los
+  límites de `[guests]` (por indicativo, sumando accesos). Por Telegram entra con un enlace de un solo uso (`/invitar EA1ABC`);
+  por la web, con su indicativo y una contraseña generada en **Avisos**. `/usuarios` los lista.
 - **Navegador**: necesita entrar por **HTTPS** con un certificado válido y el paquete `python3-cryptography`. La Pi solo
   hace conexiones salientes al servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft) y el contenido va
   cifrado de extremo a extremo. En iPhone hay que instalar antes la página en la pantalla de inicio.

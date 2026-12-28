@@ -109,7 +109,7 @@ async function startApp() {
   navigator.serviceWorker.addEventListener("message", e => openTab(String((e.data || {}).tab)));
   try {
     swReg = await navigator.serviceWorker.register(rel("sw.js"), {scope: BASE});
-    if (swReg.pushManager) { pushSub = await swReg.pushManager.getSubscription(); if (pushSub) await post("/api/notify", {action: "subscribe", sub: subJSON(pushSub), name: deviceName()}); }   // por si el navegador la renovó
+    if (swReg.pushManager && !GUEST) { pushSub = await swReg.pushManager.getSubscription(); if (pushSub) await post("/api/notify", {action: "subscribe", sub: subJSON(pushSub), name: deviceName()}); }   // por si el navegador la renovó
   } catch (e) { console.warn("aplicación: " + e.message); }
 }
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; drawNotify(); });
@@ -171,11 +171,20 @@ function drawTelegram() {
   }
   if (t.error) box.append(para(el("span", "msg err", "✗ " + t.error)));
 }
+let gSig = "";
+function drawGuests() {
+  const g = nt.guests, on = !!g; $("n-gbox").style.display = on ? "" : "none"; if (!on) return;
+  const sig = JSON.stringify([g, nt.control, nt.telegram.linked]); if (sig === gSig) return; gSig = sig;
+  $("n-glim").textContent = ` (hasta ${g.limits.hour} por hora y ${g.limits.day} al día)`; $("n-gweb").disabled = !nt.control; $("n-gadd").disabled = !nt.control || !nt.telegram.linked; $("n-gadd").title = nt.telegram.linked ? "" : "Primero conecta el bot de Telegram";
+  $("n-gl").replaceChildren(...g.rows.map(u => { const r = el("div", "row"), x = el("button", "", "Quitar"); x.disabled = !nt.control; x.onclick = () => { if (confirm("¿Quitar a " + u.call + " el acceso por " + (u.web ? "la web" : "Telegram (" + u.name + ")") + "?")) ntCmd({action: "guest_del", id: u.id}, "n-gmsg"); };
+    r.append(el("b", "", u.call), el("span", "", (u.web ? "acceso web" : "Telegram: " + u.name) + " · " + u.today + " envíos en 24 h"), x); return r; }),
+    ...g.invites.map(i => para(el("b", "", i.call), " · envíale este enlace, vale hasta " + farWhen(i.until) + " y para una sola persona: ", copyBox(i.url))));
+}
 function drawNotify() {
   if (!nt || tab !== "notify") return;
   for (const k of ["msg", "dx", "digi"]) { const c = $("n-" + k); if (document.activeElement !== c) c.checked = nt.kinds[k]; c.disabled = !nt.control; }
   $("n-al").replaceChildren(...nt.alerts.map(a => { const r = el("div", "row"), x = el("button", "", "Quitar"); x.disabled = !nt.control; x.onclick = () => ntCmd({action: "alert_del", call: a.call}, "n-almsg"); r.append(el("b", "", a.call), el("span", "", a.what.map(w => w === "rf" ? "se oye" : "envía mensajes").join(" y ")), x); return r; }));
-  $("n-aladd").disabled = !nt.control; $("n-dxkm").textContent = nt.watch.dx_km ? nt.watch.dx_km + " km" : "(desactivado)"; drawTelegram();
+  drawGuests(); $("n-aladd").disabled = !nt.control; $("n-dxkm").textContent = nt.watch.dx_km ? nt.watch.dx_km + " km" : "(desactivado)"; drawTelegram();
   const on = !!pushSub && nt.subs.some(s => pushSub.endpoint.endsWith(s.id)), b = $("n-push");
   b.textContent = on ? "Desactivar en este dispositivo" : "Activar en este dispositivo"; b.onclick = on ? pushOff : pushOn;
   const why = !nt.control ? "Define [web] password para poder activarlas." : !nt.push ? "Falta en la Pi el paquete python3-cryptography." : !window.isSecureContext ? "Has entrado por http: el navegador solo permite esto si entras por https."
@@ -193,9 +202,36 @@ function drawNotify() {
 }
 for (const k of ["msg", "dx", "digi"]) $("n-" + k).onchange = e => ntCmd({action: "kinds", kinds: {[k]: e.target.checked}}, "n-kmsg", "Guardado");
 $("n-aladd").onclick = async () => { if (await ntCmd({action: "alert_add", call: $("n-alcall").value, what: $("n-alwhat").value.split(",")}, "n-almsg", "Guardada")) $("n-alcall").value = ""; };
+$("n-gweb").onclick = async () => {
+  const c = $("n-gcall").value.trim().toUpperCase(); if (nt.guests.rows.some(u => u.web && u.call === c) && !confirm(c + " ya tiene acceso web. ¿Crear una contraseña nueva? La anterior dejará de valer.")) return;
+  if (!await ntCmd({action: "guest_web", call: c}, "n-gmsg")) return;
+  const n = nt.new; delete nt.new; $("n-gcall").value = "";
+  const text = `Acceso a la estación ${$("call").textContent}\n${location.origin + BASE}\nUsuario: ${n.user}\nContraseña: ${n.password}`, ok = el("button", "", "Ya la he copiado"); ok.onclick = () => $("n-gnew").replaceChildren();
+  const box = el("div", "newpw"); for (const l of text.split("\n")) box.append(el("div", "", l));
+  const cp = el("button", "", "Copiar todo"); cp.onclick = async () => { try { await navigator.clipboard.writeText(text); cp.textContent = "Copiado"; } catch (e) { cp.textContent = "Cópialo a mano"; } };
+  const r = el("div", "row"); r.append(cp, ok); $("n-gnew").replaceChildren(para("Envíaselo a " + n.user + ". La contraseña no se vuelve a mostrar:"), box, r);
+};
+$("n-gadd").onclick = async () => { if (await ntCmd({action: "guest_add", call: $("n-gcall").value}, "n-gmsg", "Invitación creada")) $("n-gcall").value = ""; };
 $("n-install").onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; drawNotify(); };
 $("n-bkrun").onclick = async () => { try { await post("/api/backup", {action: "run"}); pollNotify(true); } catch (e) { say("n-bkmsg", "✗ " + e.message); } };
 
 $("book").open = innerWidth > 760 && innerHeight > 480;
-startApp(); loadBook();
+// ---- invitados: la interfaz normal en modo consulta ----
+let gAt = 0;
+async function pollGuest(force) {
+  if (!force && Date.now() - gAt < 10000) return; gAt = Date.now();
+  const d = await getJSON("/api/guest"), l = d.limits;
+  if ($("tx-to").value === gTarget || !$("tx-to").value) $("tx-to").value = d.targets[0]; gTarget = d.targets[0];
+  $("tx-list").replaceChildren(...d.targets.map(t => new Option(t, t)));
+  if (d.heard.length) table($("g-heard"), ["Indicativo", "Oído hace", "Cómo llega", "Distancia", "Nivel de audio"], d.heard.map(h => ({cells: [h.call, ago(Math.max(0, d.now - h.last)), h.how, h.km === null ? "—" : h.km + " km", h.level === null ? "—" : h.level]})));
+  else $("g-heard").textContent = "No se te ha oído en los últimos días.";
+  $("g-lim").textContent = `Has entrado como ${d.call}. Puedes consultar el mapa, el histórico y el registro, ver tus mensajes y enviarte mensajes a ti mismo: hoy llevas ${l.today} de ${l.day}, con un máximo de ${l.hour} por hora. Salen al aire con el indicativo ${d.station}.` + (l.blocked ? " Ahora no puedes enviar: " + l.blocked + "." : "");
+}
+if (GUEST) {
+  for (const id of ["evsrc", "logsrc"]) $(id).replaceChildren(new Option("direwolf", "direwolf"));
+  $("g-trail").onclick = () => { ssidSel = GUEST.includes("-") ? {call: GUEST, base: GUEST.split("-")[0]} : {base: GUEST}; showTrail().catch(() => {}); };
+  $("g-write").onclick = () => { openTab("msgs"); openDetail("p-msgs", true); $("tx-text").focus(); };
+  pollGuest(true).catch(() => {});
+} else loadBook();
+startApp();
 if (/^#[a-z]+$/.test(location.hash)) openTab(location.hash.slice(1));

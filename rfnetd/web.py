@@ -11,11 +11,14 @@ import json
 import os
 import queue
 import re
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import dwconf
+from .bot import PHONE, matches
+from .guests import Limit
 from .ssids import build_groups
 from .tx import TxError, clean_text, parse_call
 
@@ -23,6 +26,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 MAX_BODY = 16384
 TYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "png": "image/png", "webmanifest": "application/manifest+json"}
 FILES_RE = re.compile(r"/(leaflet/(?:images/)?[a-z0-9.-]+\.(?:js|css|png)|extra\.js|sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
+GUEST_SHARED = {"/api/stations", "/api/positions", "/api/ssids", "/api/stats", "/api/far", "/api/coverage"}
 # El navegador pide estos ficheros por su cuenta, a veces sin credenciales, para instalar la aplicación: no contienen datos
 OPEN_RE = re.compile(r"/(sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
 
@@ -53,8 +57,11 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
     def book():
         return {"contacts": controls.get("contacts"), "templates": controls.get("templates"), "recent": history.recent_peers()}
 
+    bad_login = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "rfnetd"
+        guest = None         # invitado que hace la petición; None = dueño
 
         def log_message(self, *a):
             pass
@@ -94,6 +101,11 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                     ok_p = hmac.compare_digest(p.encode(), password.encode())
                     if ok_u and ok_p:
                         return True
+                    self.guest = notifier.guests.login(u, p) if notifier and notifier.guests else None
+                    if self.guest:
+                        return True
+                    with bad_login:          # de uno en uno: frena a quien pruebe contraseñas sin molestar a los demás
+                        time.sleep(0.5)
                 except (ValueError, UnicodeDecodeError):
                     pass
             self._send(401, b"autenticacion requerida", "text/plain",
@@ -113,6 +125,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 except ValueError:
                     return default
 
+            if self.guest and self._guest_get(u.path, q, num) is not False:
+                return
             if u.path in ("/", "/index.html"):
                 with open(os.path.join(STATIC, "index.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
@@ -251,6 +265,8 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             except ValueError:
                 return self._err(400, "cuerpo JSON no válido")
             route = urlparse(self.path).path
+            if self.guest:
+                return self._guest_post(route, body)
             try:
                 if route == "/api/radio":
                     return self._radio(body)
@@ -272,6 +288,73 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             except OSError as e:
                 return self._err(503, str(e))
             self._err(404, "no existe")
+
+        def _guest_get(self, path, q, num):
+            """Lo que puede pedir un invitado: consulta sin configuración, y de los mensajes solo los suyos.
+            Es una lista cerrada: lo que no está aquí no existe para él. Devuelve False si es un fichero común."""
+            gs, g = notifier.guests, self.guest
+            own = gs.own(g)
+            limit = lambda d, top: min(max(num("limit", d), 1), top)
+            if path in ("/", "/index.html"):
+                with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:      # la página oculta lo que no le corresponde
+                    page = f.read().replace('<html lang="es">', '<html lang="es" class="guest" data-guest="%s">' % g["call"], 1)
+                return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if path == "/api/guest":
+                return self._json(gs.web(g))
+            if path == "/api/status":
+                st = supervisor.status()
+                r, a, dw = radio.snapshot(), audio.status(), st["procs"].get("direwolf")
+                with hub.lock:
+                    counters = dict(hub.counters)
+                return self._json({
+                    "state": st["state"], "interface": st["interface"], "interface_up": st["interface_up"], "ptt": None, "rx_silence": st["rx_silence"],
+                    "procs": {n: {"alive": p["alive"], "restarts": 0} for n, p in st["procs"].items()}, "counters": counters, "control": False,
+                    "station": {"callsign": cfg.get("station", "callsign"), "lat": cfg.float("station", "lat"), "lon": cfg.float("station", "lon")},
+                    "igate": hub.igate if dw and dw["alive"] else {"state": None, "server": None, "since": None},
+                    "radio": {"enabled": r["enabled"], "connected": r["connected"]},
+                    "audio": {k: a[k] for k in ("enabled", "running", "listeners", "error")}, "now": time.time()})
+            if path == "/api/logs":          # de los registros, solo Direwolf
+                rows, last = hub.get_raw("direwolf", num("after"), limit(500, 2000))
+                return self._json({"rows": rows, "last": last})
+            if path == "/api/events":
+                rows, last = hub.get_events(num("after"), limit(500, 2000))
+                return self._json({"rows": [e for e in rows if e["src"] == "direwolf"], "last": last})
+            if path in ("/api/history/raw", "/api/history/events"):
+                table, text = path.rsplit("/", 1)[1], q.get("q", "")[:100]
+                if text:
+                    return self._json(history.search(table, text, "direwolf", num("before"), num("until"), limit(200, 1000)))
+                return self._json({"rows": getattr(history, table)("direwolf", num("before"), num("until"), "", limit(200, 1000))})
+            if path == "/api/conversations":
+                return self._json({"rows": history.conversations(**own)})
+            if path == "/api/messages":
+                if q.get("ids"):
+                    rows = history.messages_by_ids([i for i in q["ids"].split(",") if i.isdigit()])
+                    rows = [m for m in rows if matches(g["call"], m["src"]) or matches(g["call"], m["dest"])]
+                else:
+                    to = (g["call"] if "-" in g["call"] else g["call"] + "*") if q.get("to") else ""
+                    rows = history.messages(q.get("conv", ""), num("before"), num("after"), q.get("q", "")[:100], limit(100, 500), to, noack=q.get("noack") == "1", **own)
+                return self._json({"rows": rows, "me": g["call"]})
+            if path == "/api/tx":
+                return self._json(gs.tx_status(g))
+            if path == "/stream":
+                return self._stream()
+            if path in GUEST_SHARED or path.startswith("/symbols/") or FILES_RE.fullmatch(path):
+                return False                 # igual que para el dueño: no contienen configuración
+            self._err(403, "sin acceso")
+
+        def _guest_post(self, path, b):
+            gs = notifier.guests
+            if path != "/api/tx" or b.get("action") != "message":
+                return self._err(403, "sin acceso")
+            try:
+                to = str(b.get("to", "")).strip().upper()
+                parse_call(to)
+                r = gs.send(self.guest, to, clean_text(str(b.get("text", "")).translate(PHONE)))
+            except Limit as e:
+                return self._err(429, str(e))
+            except (TxError, ValueError) as e:
+                return self._err(409, str(e))
+            self._json(dict(gs.tx_status(self.guest), result=r))
 
         def _book(self, b):
             if "contacts" in b:

@@ -121,6 +121,14 @@ dx_km = 200
 # Dirección de contacto que se envía a los servicios de avisos de los navegadores (lo exige el estándar)
 contact = mailto:admin@example.com
 
+[guests]
+# Invitados del bot de Telegram: solo ven su indicativo y solo se envían mensajes a sí mismos. Límites de envío de cada
+# uno, segundos mínimos entre envíos y tope por hora de todos juntos (cuentan además para [tx] max_per_hour)
+per_hour = 3
+per_day = 10
+min_interval = 120
+total_per_hour = 6
+
 [backup]
 # Copia de la base de datos, la configuración y los ajustes. dir vacío = <data>/backups; mejor en otro disco
 enabled = yes
