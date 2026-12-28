@@ -264,7 +264,7 @@ class Bot:
             return "Dime el indicativo, por ejemplo /invitar EA1ABC (todos sus SSID) o /invitar EA1ABC-7."
         call = arg.split()[0].upper()
         url = self.guests.invite(call)
-        return "👤 Envía este enlace a %s:\n%s\n\nVale 24 horas y para una sola persona. Quien lo abra podrá hacer consultas, ver los mensajes de %s y enviarse hasta %d por hora, que salen con tu indicativo %s." % (
+        return "👤 Envía este enlace a %s:\n%s\n\nVale 24 horas y para una sola persona. Quien lo abra podrá consultar todo menos la configuración, y enviar mensajes solo a %s: hasta %d por hora, que salen con tu indicativo %s." % (
             call, url, call, self.guests.hour, self.me)
 
     def cmd_usuarios(self, arg):

@@ -225,7 +225,7 @@ async function pollGuest(force) {
   $("tx-list").replaceChildren(...d.targets.map(t => new Option(t, t)));
   if (d.heard.length) table($("g-heard"), ["Indicativo", "Oído hace", "Cómo llega", "Distancia", "Nivel de audio"], d.heard.map(h => ({cells: [h.call, ago(Math.max(0, d.now - h.last)), h.how, h.km === null ? "—" : h.km + " km", h.level === null ? "—" : h.level]})));
   else $("g-heard").textContent = "No se te ha oído en los últimos días.";
-  $("g-lim").textContent = `Has entrado como ${d.call}. Puedes consultar el mapa, el histórico y el registro, ver tus mensajes y enviarte mensajes a ti mismo: hoy llevas ${l.today} de ${l.day}, con un máximo de ${l.hour} por hora. Salen al aire con el indicativo ${d.station}.` + (l.blocked ? " Ahora no puedes enviar: " + l.blocked + "." : "");
+  $("g-lim").textContent = `Has entrado como ${d.call}. Puedes consultar el mapa, los mensajes, el histórico y el registro, y enviarte mensajes a ti mismo: hoy llevas ${l.today} de ${l.day}, con un máximo de ${l.hour} por hora. Salen al aire con el indicativo ${d.station}.` + (l.blocked ? " Ahora no puedes enviar: " + l.blocked + "." : "");
 }
 if (GUEST) {
   for (const id of ["evsrc", "logsrc"]) $(id).replaceChildren(new Option("direwolf", "direwolf"));

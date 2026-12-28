@@ -341,16 +341,18 @@ class BotTests(StationCase):
         self.assertIn("ya no tiene acceso", self.b.callback(self.b.handle("/usuarios")[1][0][0][1]))
         self.assertIsNone(self.g.by_chat(77))
 
-    def test_guest_sees_only_own_data(self):
+    def test_guest_queries(self):
         g = self.guest()
         for ln in ("[0.3] EA1KBB-7>APRS,EA1D-3*::EA1ZZZ   :lo mío{1", "[0.3] EA1AAA>APRS::EA1ZZZ   :ajeno{1", "[0.3] EA1KBBX>APRS::EA1ZZZ   :parecido{1",
                    "[0.3] EA1KBB-7>APRS:!4100.00N/00300.00W>x", "[0.3] EA1AAA>APRS:!4200.00N/00300.00W>x"):
             self.hub.ingest("direwolf", ln)
         ask = lambda t: self.g.handle(g, t)[0]
-        for t in ("/mensajes", "/mensajes EA1AAA", "/mensajes todos"):
+        for t in ("/mensajes", "/mensajes 5"):                                               # sin decir de quién, los suyos
             self.assertIn("lo mío", ask(t))
             self.assertNotIn("ajeno", ask(t))
             self.assertNotIn("parecido", ask(t))
+        self.assertIn("ajeno", ask("/mensajes EA1AAA"))
+        self.assertIn("ajeno", ask("/mensajes todos"))
         self.assertIn("EA1KBB-7", ask("/donde"))
         self.assertIn("EA1AAA", ask("/donde EA1AAA"))
         self.assertIn("EA1KBB-7", ask("/estado"))
@@ -442,11 +444,8 @@ class BotTests(StationCase):
         self.tx.send_message.assert_not_called()
         for p in ("/api/stations", "/api/stats", "/api/far", "/api/coverage", "/api/ssids", "/api/positions?base=EA1AAA", "/extra.js", "/leaflet/leaflet.min.js", "/symbols/aprs-symbols-48-0.png"):
             self.assertEqual(req(p)[0], 200, p)
-        # mensajes: solo los suyos, pida lo que pida
-        for p in ("/api/messages", "/api/messages?peer=EA1AAA&base=EA1AAA", "/api/messages?conv=EA1AAA|EA1ZZZ", "/api/messages?ids=1,2,3", "/api/messages?after=-1", "/api/messages?q=ajeno", "/api/conversations"):
-            code, d = req(p)
-            self.assertEqual(code, 200)
-            self.assertNotIn("ajeno", d, p)
+        for p in ("/api/messages", "/api/messages?ids=1,2,3", "/api/messages?q=ajeno", "/api/conversations"):      # ve los de todos
+            self.assertIn("ajeno", req(p)[1], p)
         self.assertIn("lo mio", req("/api/messages")[1])
         self.assertIn("EA1KBB-7", req("/api/conversations")[1])
         self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS::EA1KBB-7 :para ti{3")

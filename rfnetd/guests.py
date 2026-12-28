@@ -1,5 +1,5 @@
-"""Invitados (por Telegram o por la web): consultan sin tocar nada, solo ven los mensajes de su indicativo y solo pueden
-enviarse mensajes a sí mismos.
+"""Invitados (por Telegram o por la web): consultan sin tocar nada ni ver la configuración, y solo pueden enviarse
+mensajes a sí mismos.
 
 Los límites de envío son por indicativo, sumando los dos accesos."""
 import hashlib
@@ -16,7 +16,7 @@ INVITE = 86400           # s que vale una invitación
 ORDERS = 15              # órdenes por minuto; de ahí en adelante no se contesta
 
 COMMANDS = (
-    ("mensajes", "tus últimos mensajes"),
+    ("mensajes", "tus últimos mensajes; también /mensajes todos o /mensajes EA1ABC"),
     ("enviar", "enviarte un mensaje: /enviar hola, o /enviar EA1ABC-7 hola"),
     ("donde", "última posición: la tuya, o /donde EA1ABC"),
     ("oidas", "últimas estaciones oídas por radio"),
@@ -193,8 +193,7 @@ class Guests:
         name, arg = plain(name.split("@")[0]), arg.strip()
         try:
             if name == "mensajes":
-                n = re.search(r"\d+", arg)
-                return self.bot.cmd_mensajes("%s %s" % (g["call"], n[0] if n else 10)), None
+                return self.bot.cmd_mensajes(arg if arg and not arg.isdigit() else "%s %s" % (g["call"], arg or 10)), None
             if name == "donde":
                 return self.bot.cmd_donde(arg or g["call"]), None
             if name == "oidas":
@@ -277,12 +276,7 @@ class Guests:
         return ("Así te oye %s:\n%s" % (self.bot.me, "\n".join(out)) if out else "%s no te ha oído en los últimos días." % self.bot.me) + \
             "\n\nEnvíos hoy: %d de %d." % (len(self._sent(g)), self.day)
 
-    # --- web: sus mensajes y el envío se filtran siempre por su indicativo ---
-    @staticmethod
-    def own(g):
-        """Filtro de sus mensajes para History."""
-        return {"peer": g["call"]} if "-" in g["call"] else {"base": g["call"]}
-
+    # --- web ---
     def web(self, g):
         heard = self.heard(g)
         return {"now": time.time(), "call": g["call"], "station": self.bot.me, "heard": heard,

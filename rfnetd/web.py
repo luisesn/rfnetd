@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import dwconf
-from .bot import PHONE, matches
+from .bot import PHONE
 from .guests import Limit
 from .ssids import build_groups
 from .tx import TxError, clean_text, parse_call
@@ -26,7 +26,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 MAX_BODY = 16384
 TYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "png": "image/png", "webmanifest": "application/manifest+json"}
 FILES_RE = re.compile(r"/(leaflet/(?:images/)?[a-z0-9.-]+\.(?:js|css|png)|extra\.js|sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
-GUEST_SHARED = {"/api/stations", "/api/positions", "/api/ssids", "/api/stats", "/api/far", "/api/coverage"}
+GUEST_SHARED = {"/api/conversations", "/api/stations", "/api/positions", "/api/ssids", "/api/stats", "/api/far", "/api/coverage"}
 # El navegador pide estos ficheros por su cuenta, a veces sin credenciales, para instalar la aplicación: no contienen datos
 OPEN_RE = re.compile(r"/(sw\.js|manifest\.webmanifest|icon-[a-z0-9-]+\.png)")
 
@@ -290,10 +290,9 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
             self._err(404, "no existe")
 
         def _guest_get(self, path, q, num):
-            """Lo que puede pedir un invitado: consulta sin configuración, y de los mensajes solo los suyos.
+            """Lo que puede pedir un invitado: consulta sin configuración.
             Es una lista cerrada: lo que no está aquí no existe para él. Devuelve False si es un fichero común."""
             gs, g = notifier.guests, self.guest
-            own = gs.own(g)
             limit = lambda d, top: min(max(num("limit", d), 1), top)
             if path in ("/", "/index.html"):
                 with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:      # la página oculta lo que no le corresponde
@@ -324,15 +323,12 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 if text:
                     return self._json(history.search(table, text, "direwolf", num("before"), num("until"), limit(200, 1000)))
                 return self._json({"rows": getattr(history, table)("direwolf", num("before"), num("until"), "", limit(200, 1000))})
-            if path == "/api/conversations":
-                return self._json({"rows": history.conversations(**own)})
             if path == "/api/messages":
                 if q.get("ids"):
                     rows = history.messages_by_ids([i for i in q["ids"].split(",") if i.isdigit()])
-                    rows = [m for m in rows if matches(g["call"], m["src"]) or matches(g["call"], m["dest"])]
                 else:
                     to = (g["call"] if "-" in g["call"] else g["call"] + "*") if q.get("to") else ""
-                    rows = history.messages(q.get("conv", ""), num("before"), num("after"), q.get("q", "")[:100], limit(100, 500), to, noack=q.get("noack") == "1", **own)
+                    rows = history.messages(q.get("conv", ""), num("before"), num("after"), q.get("q", "")[:100], limit(100, 500), to, noack=q.get("noack") == "1")
                 return self._json({"rows": rows, "me": g["call"]})
             if path == "/api/tx":
                 return self._json(gs.tx_status(g))

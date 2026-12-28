@@ -445,12 +445,11 @@ class History:
             return ["(src = ? OR dest = ? OR src LIKE ? ESCAPE '\\' OR dest LIKE ? ESCAPE '\\')"], [base, base, like, like]
         return [], []
 
-    def conversations(self, limit=200, peer="", base=""):
-        who, args = self._who(peer, base)
+    def conversations(self, limit=200):
         rows = self._read((
             "SELECT m.conv, c.n, c.last_id, m.ts, m.src last_src, m.text last_text FROM "
-            "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' " + "".join(" AND " + w for w in who) + " "
-            "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id ORDER BY c.last_id DESC", args + [limit]))[0]
+            "(SELECT conv, COUNT(*) n, MAX(id) last_id FROM messages WHERE kind != 'ack' AND kind != 'rej' "
+            "GROUP BY conv ORDER BY last_id DESC LIMIT ?) c JOIN messages m ON m.id = c.last_id ORDER BY c.last_id DESC", (limit,)))[0]
         for r in rows:
             conv = r["conv"]
             r["bulletin"] = conv.startswith("BLN:")
