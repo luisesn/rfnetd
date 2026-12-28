@@ -421,6 +421,7 @@ class BotTests(StationCase):
         for p in parts:              # el audio es uno de ellos
             p.enabled = True
             p.subscribe.side_effect = lambda: chunks()
+        parts[3].get.return_value = ["EA1AAA"]
         srv = make_server(self.cfg, self.hub, self.hub.store, *parts, self.hist, self.tx, self.stats, self.n, self.w, mock.Mock())
         import threading
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -450,6 +451,8 @@ class BotTests(StationCase):
         self.assertIn("EA1KBB-7", req("/api/conversations")[1])
         self.hub.ingest("direwolf", "[0.3] EA1AAA>APRS::EA1KBB-7 :para ti{3")
         self.assertEqual([m["text"] for m in json.loads(req("/api/messages?to=EA1AAA")[1])["rows"]], ["para ti"])
+        self.assertEqual(json.loads(req("/api/stats")[1])["follow"], ["EA1AAA", "EA1KBB"])      # las del dueño y la suya
+        self.assertEqual(json.loads(req("/api/stats?src=EA1KBB")[1])["series"], [])
         self.assertEqual(req("/stream"), (200, "mp3"))
         self.assertEqual(req("/stream", password="mala")[0], 401)
         # registros: solo Direwolf

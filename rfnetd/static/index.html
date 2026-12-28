@@ -114,7 +114,9 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
 .tile { background: #fff; padding: 6px 8px; } .tile b { display: block; font-size: 20px; line-height: 1.2; } .tile small { color: #666; }
 .card { background: #fff; padding: 8px; margin: 0 0 8px; min-width: 0; position: relative; } .card h3 { font-size: inherit; margin-bottom: 4px; }
 .card svg { display: block; width: 100%; } .card svg text { font-size: 10px; fill: #666; }
-.keys { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #666; margin-bottom: 4px; } .keys i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.keys button { background: none; border: 0; min-width: 0; min-height: 24px; padding: 2px 4px; font: inherit; color: inherit; cursor: pointer; } .keys button[aria-pressed=false] { text-decoration: line-through; opacity: .5; }
+@media (max-width: 760px) { .keys button { min-height: 36px; } }
+.keys { display: flex; flex-wrap: wrap; gap: 2px 6px; color: #666; margin-bottom: 4px; } .keys i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .hbar { display: grid; grid-template-columns: 82px 1fr; gap: 6px; align-items: center; padding: 2px 0; } .hbar div { display: flex; align-items: center; gap: 5px; } .hbar i { display: block; height: 12px; background: #257de0; border-radius: 0 4px 4px 0; min-width: 2px; }
 .tbl { width: 100%; border-collapse: collapse; } .tbl th { text-align: right; color: #666; font-weight: normal; border-bottom: 1px solid #c2c2c2; padding: 3px 6px; } .tbl td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #e7e7e7; font-variant-numeric: tabular-nums; }
 .tbl th:first-child, .tbl td:first-child { text-align: left; } .tbl td { white-space: nowrap; } .tbl tr.pick { cursor: pointer; } .tbl tr.pick:hover { background: #dde6f5; } .tbl tr.sel { background: #0a246a; color: #fff; }
@@ -336,6 +338,10 @@ table.kv { border-collapse: collapse; } table.kv td { padding: 2px 10px 2px 0; }
       <div class="cols">
         <div class="card sunken"><h3 id="s-t1">Paquetes</h3><div id="s-pkt"></div></div>
         <div class="card sunken"><h3>Ocupación del canal (estimada, %)</h3><div id="s-air"></div></div>
+        <div class="card sunken"><h3 id="s-ft">Nivel de audio por estación</h3>
+          <div class="row"><span id="s-fl"></span><input type="text" id="s-fc" class="w-s" list="s-fd" placeholder="indicativo" maxlength="9" autocapitalize="characters" aria-label="Añadir estación"><datalist id="s-fd"></datalist><button id="s-fa">Añadir</button><span class="unit" id="s-fm"></span></div>
+          <div id="s-fg"></div><div class="xscroll" id="s-fv"></div>
+          <div class="unit">Sin SSID se incluyen todos los de ese indicativo. Lo que llega «vía» un digipeater suena con el nivel del digipeater, no con el de la estación.</div></div>
         <div class="card sunken"><h3>Estaciones más oídas por radio</h3><div id="s-top"></div></div>
         <div class="card sunken"><h3>Calidad de recepción</h3>
           <div class="unit">Nivel de audio de cada estación que oímos sin intermediarios. Pulsa una para ver su evolución.</div>
@@ -1142,9 +1148,24 @@ function frame(host, pts, max) {
   pts.forEach((p, i) => { const t = bucketTick(p.ts), cx = x(i) + band / 2; if (t !== prev && cx - lastX > 42 && cx < W - 12) { s.append(svg("text", {x: cx, y: H - 5, "text-anchor": "middle"}, t)); lastX = cx; } prev = t; });
   return {s, x, y, band, W, H, T, B};
 }
-function columns(host, pts, series, unit) {
-  host.replaceChildren();
-  const keys = el("div", "keys"); for (const q of series) { const k = el("span"), i = el("i"); i.style.background = q.color; k.append(i, q.name); keys.append(k); }
+// Leyenda que oculta o muestra cada serie; lo elegido se recuerda en este navegador.
+let sHide = {}; try { sHide = JSON.parse(localStorage.getItem("rfnetd-series")) || {}; } catch (e) {}
+const shown = (host, name) => !(sHide[host.id] || []).includes(name);
+function legendKeys(host, series, redraw) {
+  const keys = el("div", "keys");
+  series.forEach((q, n) => {
+    const on = shown(host, q.name), k = el("button"), i = el("i"); i.style.background = q.color; k.append(i, q.name); k.setAttribute("aria-pressed", on); k.title = on ? "Ocultar" : "Mostrar";
+    k.onclick = () => {
+      const h = new Set(sHide[host.id]); if (on) h.add(q.name); else h.delete(q.name); sHide[host.id] = [...h];
+      try { localStorage.setItem("rfnetd-series", JSON.stringify(sHide)); } catch (e) {}
+      hideTip(); redraw(); const b = host.querySelectorAll(".keys button")[n]; if (b) b.focus();
+    };
+    keys.append(k);
+  });
+  return keys;
+}
+function columns(host, pts, all, unit) {
+  const keys = legendKeys(host, all, () => columns(host, pts, all, unit)), series = all.filter(q => shown(host, q.name)); host.replaceChildren();
   const f = frame(host, pts, niceMax(Math.max(...pts.map(p => series.reduce((n, q) => n + q.get(p), 0))))), w = Math.max(1, Math.min(24, f.band - 2));
   pts.forEach((p, i) => {
     let base = 0; const g = svg("g", {}), cx = f.x(i) + (f.band - w) / 2, top = series.filter(q => q.get(p) > 0).pop();
@@ -1162,20 +1183,42 @@ function columns(host, pts, series, unit) {
 }
 function levelChart(host, pts, low, high) {
   host.replaceChildren(); if (!pts.length) return host.append(el("div", "unit", "sin datos en este periodo"));
-  const max = niceMax(Math.max(...pts.map(p => p.hi))), f = frame(host, pts, max), X = i => f.x(i) + f.band / 2;
-  f.s.append(svg("path", {fill: S_RX, opacity: .12, d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.hi)).join("L") + "L" + pts.map((p, i) => X(i) + "," + f.y(p.lo)).reverse().join("L") + "Z"}));
-  for (const [v, n] of [[low, "mínimo"], [high, "máximo"]]) if (v <= max) f.s.append(svg("line", {x1: 34, x2: f.W - 6, y1: f.y(v), y2: f.y(v), stroke: "#666", "stroke-width": 1.5, "stroke-dasharray": "6 4"}), svg("text", {x: f.W - 8, y: f.y(v) - 3, "text-anchor": "end"}, n + " " + v));
-  f.s.append(svg("path", {fill: "none", stroke: S_RX, "stroke-width": 2, "stroke-linejoin": "round", d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.avg)).join("L")}));
-  const cross = svg("line", {y1: f.T, y2: f.H - f.B, stroke: "#c2c2c2", visibility: "hidden"}), dot = svg("circle", {r: 4, fill: S_RX, stroke: "#fff", "stroke-width": 2, visibility: pts.length === 1 ? "visible" : "hidden", cx: X(0), cy: f.y(pts[0].avg)});
+  const names = ["nivel medio", "mínimo – máximo", "límites"], [avg, range, lim] = names.map(n => shown(host, n)), step = sStep;
+  host.append(legendKeys(host, names.map((name, i) => ({name, color: [S_RX, "#cfe1f8", "#666"][i]})), () => { const keep = sStep; sStep = step; levelChart(host, pts, low, high); sStep = keep; }));
+  const max = niceMax(Math.max(range ? 0 : lim ? high : 0, ...pts.map(p => range ? p.hi : p.avg))), f = frame(host, pts, max), X = i => f.x(i) + f.band / 2;
+  if (range) f.s.append(svg("path", {fill: S_RX, opacity: .12, d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.hi)).join("L") + "L" + pts.map((p, i) => X(i) + "," + f.y(p.lo)).reverse().join("L") + "Z"}));
+  for (const [v, n] of [[low, "mínimo"], [high, "máximo"]]) if (lim && v <= max) f.s.append(svg("line", {x1: 34, x2: f.W - 6, y1: f.y(v), y2: f.y(v), stroke: "#666", "stroke-width": 1.5, "stroke-dasharray": "6 4"}), svg("text", {x: f.W - 8, y: f.y(v) - 3, "text-anchor": "end"}, n + " " + v));
+  if (avg) f.s.append(svg("path", {fill: "none", stroke: S_RX, "stroke-width": 2, "stroke-linejoin": "round", d: "M" + pts.map((p, i) => X(i) + "," + f.y(p.avg)).join("L")}));
+  const cross = svg("line", {y1: f.T, y2: f.H - f.B, stroke: "#c2c2c2", visibility: "hidden"}), dot = svg("circle", {r: 4, fill: S_RX, stroke: "#fff", "stroke-width": 2, visibility: avg && pts.length === 1 ? "visible" : "hidden", cx: X(0), cy: f.y(pts[0].avg)});
   const hit = svg("rect", {x: 34, y: 0, width: f.W - 40, height: f.H, fill: "transparent"});
   const on = ev => {
     const b = f.s.getBoundingClientRect(), i = Math.max(0, Math.min(pts.length - 1, Math.floor(((ev.clientX - b.left) * f.W / b.width - 34) / f.band))), p = pts[i];
     for (const [k, v] of [["x1", X(i)], ["x2", X(i)], ["visibility", "visible"]]) cross.setAttribute(k, v);
-    for (const [k, v] of [["cx", X(i)], ["cy", f.y(p.avg)], ["visibility", "visible"]]) dot.setAttribute(k, v);
+    for (const [k, v] of [["cx", X(i)], ["cy", f.y(p.avg)], ["visibility", avg ? "visible" : "hidden"]]) dot.setAttribute(k, v);
     showTip(ev, new Date(p.ts * 1000).toLocaleString("es-ES", {weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}), [[S_RX, num(p.avg), "nivel medio"], [null, p.lo + " – " + p.hi, "mínimo – máximo"], [null, num(p.n), "paquetes"]]);
   };
   hit.onpointermove = on; hit.onpointerdown = on; hit.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); };
   f.s.append(cross, dot, hit); host.append(f.s);
+}
+// Nivel medio de varias estaciones: una línea por estación y camino; se corta donde no hubo paquetes.
+function levelLines(host, d, series) {
+  const names = series.concat({name: "límites", color: "#666"}), keys = legendKeys(host, names, () => levelLines(host, d, series)), vis = series.filter(q => shown(host, q.name)), lim = shown(host, "límites");
+  host.replaceChildren(); sStep = d.step;
+  const pts = d.ts.map(ts => ({ts})), max = niceMax(Math.max(lim ? d.high : 0, ...vis.flatMap(q => q.points.map(p => p.avg)))), f = frame(host, pts, max), X = i => f.x(i) + f.band / 2;
+  if (lim) for (const [v, n] of [[d.low, "mínimo"], [d.high, "máximo"]]) if (v <= max) f.s.append(svg("line", {x1: 34, x2: f.W - 6, y1: f.y(v), y2: f.y(v), stroke: "#666", "stroke-width": 1.5, "stroke-dasharray": "6 4"}), svg("text", {x: f.W - 8, y: f.y(v) - 3, "text-anchor": "end"}, n + " " + v));
+  for (const q of vis) {
+    f.s.append(svg("path", {fill: "none", stroke: q.color, "stroke-width": 2, "stroke-linejoin": "round", d: q.points.map((p, k) => (k && q.points[k - 1].i === p.i - 1 ? "L" : "M") + X(p.i) + "," + f.y(p.avg)).join("")}));
+    for (const p of q.points) f.s.append(svg("circle", {cx: X(p.i), cy: f.y(p.avg), r: f.band > 9 ? 4 : 2.5, fill: q.color, stroke: "#fff", "stroke-width": 1}));
+  }
+  const cross = svg("line", {y1: f.T, y2: f.H - f.B, stroke: "#c2c2c2", visibility: "hidden"}), hit = svg("rect", {x: 34, y: 0, width: f.W - 40, height: f.H, fill: "transparent"});
+  const on = ev => {
+    const b = f.s.getBoundingClientRect(), i = Math.max(0, Math.min(pts.length - 1, Math.floor(((ev.clientX - b.left) * f.W / b.width - 34) / f.band)));
+    for (const [k, v] of [["x1", X(i)], ["x2", X(i)], ["visibility", "visible"]]) cross.setAttribute(k, v);
+    const rows = vis.map(q => [q, q.points.find(p => p.i === i)]).filter(r => r[1]).map(([q, p]) => [q.color, num(p.avg), `${q.name} (${p.lo}–${p.hi}, ${num(p.n)} paq.)`]);
+    sStep = d.step; showTip(ev, bucketName(pts[i].ts), rows.length ? rows : [[null, "—", "sin paquetes"]]);
+  };
+  hit.onpointermove = on; hit.onpointerdown = on; hit.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
+  f.s.append(cross, hit); host.append(keys, f.s);
 }
 function table(host, head, rows) {
   const t = el("table", "tbl"), h = el("tr"); head.forEach(x => h.append(el("th", "", x))); t.append(h);
@@ -1188,7 +1231,7 @@ async function pollStats(force) {
   sBusy = true; const hours = $("s-hours").value;
   try { sData = await getJSON("/api/stats?hours=" + hours); sAt = Date.now(); $("s-info").textContent = ""; } catch (e) { $("s-info").textContent = "error: " + e.message; return; } finally { sBusy = false; }
   if ($("s-hours").value !== hours) return pollStats(true);
-  drawStats(); if (sCall) pickLevel(sCall);
+  drawStats(); if (sCall) pickLevel(sCall); loadFollow();
 }
 const levelState = (v, d) => v < d.low ? "⚠ bajo" : v > d.high ? "⚠ alto" : "✓ bien";
 function drawStats() {
@@ -1213,7 +1256,7 @@ async function pickLevel(call) {
   $("s-lt").textContent = "Nivel de " + call + " por hora"; const keep = sStep; sStep = +$("s-hours").value > 48 ? 24 : 1; levelChart($("s-lc"), r.rows, sData.low, sData.high); sStep = keep;
 }
 $("s-hours").onchange = () => pollStats(true);
-let sResize = null; addEventListener("resize", () => { clearTimeout(sResize); sResize = setTimeout(() => { if (tab === "stats") { drawStats(); if (sCall) pickLevel(sCall); } }, 200); });
+let sResize = null; addEventListener("resize", () => { clearTimeout(sResize); sResize = setTimeout(() => { if (tab === "stats") { drawStats(); drawFollow(); if (sCall) pickLevel(sCall); } }, 200); });
 
 // ---- bucle ----
 async function tick() {

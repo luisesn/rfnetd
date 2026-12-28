@@ -187,7 +187,9 @@ class History:
     def hourly(self, since_hour, kind="", key=""):
         where, args = "hour >= ?", [since_hour]
         if kind:
-            where += " AND kind = ? AND key = ?"; args += [kind, key]
+            where += " AND kind = ?"; args.append(kind)
+        if key:
+            where += " AND key = ?"; args.append(key)
         return self._read(("SELECT * FROM hourly WHERE %s ORDER BY hour" % where, args))[0]
 
     def backfill_hourly(self, acc, until):
@@ -195,11 +197,19 @@ class History:
         with self.lock:
             if self.db.execute("PRAGMA user_version").fetchone()[0] >= 2:
                 return 0
+        n = self._replay_direwolf(acc, until)
+        with self.lock:           # todo o nada: si se corta antes, se repite entero en el siguiente arranque
+            self.db.executemany(self.HOURLY_SQL, [k + tuple(v) for k, v in acc.rows.items() if k[1] != "lvsrc"])      # de eso se ocupa backfill_sources
+            self.db.execute("PRAGMA user_version = 2")
+            self.db.commit()
+        return n
+
+    def _replay_direwolf(self, acc, until):
         n, last = 0, 0
         while True:
             rows = self._read(("SELECT id, ts, src, text FROM raw WHERE id > ? ORDER BY id LIMIT 5000", (last,)))[0]
             if not rows:
-                break
+                return n
             last = rows[-1]["id"]
             for r in rows:
                 if r["src"] == "direwolf" and r["ts"] < until:
@@ -207,15 +217,22 @@ class History:
                         acc.line(r["ts"], ln)
                     n += 1
             time.sleep(0.05)      # deja sitio al resto del servicio
-        with self.lock:           # todo o nada: si se corta antes, se repite entero en el siguiente arranque
-            self.db.executemany(self.HOURLY_SQL, [k + tuple(v) for k, v in acc.rows.items()])
-            self.db.execute("PRAGMA user_version = 2")
+
+    def backfill_sources(self, acc, until):
+        """Una sola vez: nivel por estación de origen («lvsrc») a partir del log guardado; el resto de estadísticas ya está."""
+        with self.lock:
+            if self.db.execute("PRAGMA user_version").fetchone()[0] != 3:
+                return 0
+        n = self._replay_direwolf(acc, until)
+        with self.lock:
+            self.db.executemany(self.HOURLY_SQL, [k + tuple(v) for k, v in acc.rows.items() if k[1] == "lvsrc"])
+            self.db.execute("PRAGMA user_version = 4")
             self.db.commit()
         return n
 
     def skip_backfill_hourly(self):
         with self.lock:
-            self.db.execute("PRAGMA user_version = 3")
+            self.db.execute("PRAGMA user_version = 4")
             self.db.commit()
 
     def last_positions(self, keys):

@@ -78,6 +78,7 @@ Los cambios se validan (sin comillas ni saltos de línea) y piden reinicio.
 | `GET/POST /api/direwolf` | `{"action":"start\|stop\|restart\|apply","options":{…}}` |
 | `GET /api/stats` | estadísticas: `hours` (máx. 720); con `call=…`, nivel de audio por hora de esa estación |
 | `GET /api/far?hours=&direct=1` | estaciones más lejanas oídas por radio |
+| `GET /api/stats?hours=&src=EA1ABC,EA1XYZ-7` | nivel de audio de los paquetes de esas estaciones, separado por quién los transmitió |
 | `GET /api/coverage?hours=&digi=1` | zonas oídas en directo y alcance por rumbo; con `digi=1`, también lo oído solo por digipeater |
 | `GET/POST /api/notify`, `/api/book`, `POST /api/backup` | avisos, agenda y copia de seguridad |
 | `GET /api/network`, `/api/audio`, `/stream` | interfaz, audio, MP3 en directo |

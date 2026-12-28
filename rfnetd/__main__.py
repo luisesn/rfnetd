@@ -86,6 +86,9 @@ def main():
         if rows:
             hub.log("Estadísticas: calculadas a partir de %d registros ya guardados" % rows)
         history.mark_objects(aprs.parse_line)
+        rows = 0 if first_run else stats.backfill_sources()
+        if rows:
+            hub.log("Nivel de audio por estación: calculado a partir de %d registros ya guardados" % rows)
         n = history.prune_internet()          # después de lo anterior, que lee el log guardado
         if any(n.values()):
             hub.log("Limpieza de lo recibido por Internet hace más de %d días: %d posiciones, %d mensajes, %d eventos y %d líneas de log" % (

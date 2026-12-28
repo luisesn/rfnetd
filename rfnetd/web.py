@@ -57,6 +57,13 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
     def book():
         return {"contacts": controls.get("contacts"), "templates": controls.get("templates"), "recent": history.recent_peers()}
 
+    def follow(guest=None):
+        """Estaciones cuyo nivel de audio se muestra en Estadísticas; mientras no se elijan, la propia."""
+        calls = controls.get("levels")
+        if calls is None:
+            calls = [cfg.get("station", "callsign").upper().split("-")[0]]
+        return calls + ([guest["call"]] if guest and guest["call"] not in calls else [])
+
     bad_login = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -205,7 +212,9 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 hours = min(max(num("hours", 24), 1), 720)
                 if q.get("call"):
                     return self._json({"rows": stats.level_series(q["call"][:12].upper(), hours)})
-                return self._json(stats.report(hours))
+                if q.get("src"):
+                    return self._json(stats.source_levels([c for c in q["src"].upper().split(",") if c][:12], hours))
+                return self._json(dict(stats.report(hours), follow=follow(self.guest)))
             if u.path == "/api/far":
                 return self._json(stats.far_report(min(max(num("hours", 720), 0), 8760), q.get("direct") == "1"))
             if u.path == "/api/stations":
@@ -362,7 +371,12 @@ def make_server(cfg, hub, store, supervisor, radio, audio, controls, history, tx
                 controls.set("contacts", sorted(rows.values(), key=lambda c: c["call"]))
             if "templates" in b:
                 controls.set("templates", list(dict.fromkeys(clean_text(str(t)) for t in list(b["templates"])[:50])))
-            self._json(book())
+            if "levels" in b:
+                calls = list(dict.fromkeys(str(c).strip().upper() for c in list(b["levels"])[:12]))
+                for c in calls:
+                    parse_call(c)
+                controls.set("levels", calls)
+            self._json(dict(book(), levels=follow()))
 
         def _radio(self, b):
             if not radio.enabled or not radio.state["connected"]:

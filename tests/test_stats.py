@@ -40,7 +40,9 @@ class StatsTests(unittest.TestCase):
         self.hub.ingest("direwolf", "[0L] N0CALL-5>APRS:>yo")
         self.hub.ingest("direwolf", "[ig>tx] EA1ZZZ>APRS,TCPIP*:!4500.00N/00300.00W>solo de Internet")
         self.hist.add_position(time.time(), "EA1BAD", {"lat": -40, "lon": 100, "dir": "rx"})     # GPS erróneo
+        self.hub.ingest("direwolf", "EA1BAD audio level = 20(4/3)   [NONE]")
         r = self.stats.report(24)
+        self.assertEqual({l["call"]: l["km"] for l in r["levels"]}, {"EA1D-3": None, "EA1BAD": None})
         last = r["buckets"][-1]
         self.assertEqual((len(r["buckets"]), last["rx"], last["gated"], last["tx"]), (24, 3, 3, 1))
         self.assertEqual(r["top"], [{"call": "EA1AAA", "n": 3}])
@@ -50,6 +52,29 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(self.stats.level_series("EA1D-3", 24)[0]["n"], 3)
         for hours in (168, 720):
             self.assertEqual(sum(b["rx"] for b in self.stats.report(hours)["buckets"]), 3)
+
+    def test_levels_by_source(self):
+        for lv, ln in ((20, "EA1AAA-7>APRS,EA1D-3*:>a"), (40, "EA1AAA-7>APRS,EA1D-3*:>b"), (33, "EA1AAA-7>APRS:>directa"), (50, "EA1AAAB>APRS,EA1D-3*:>otra")):
+            by = "EA1D-3" if "*" in ln else ln.split(">")[0]
+            self.hub.ingest("direwolf", ("Digipeater " if "*" in ln else "") + "%s audio level = %d(4/3)   [NONE]" % (by, lv))
+            self.stats.flush()                                                                    # el volcado no separa el nivel de su paquete
+            self.hub.ingest("direwolf", "[0.3] " + ln)
+        self.hub.ingest("direwolf", "[0.3] EA1AAA-7>APRS:>sin nivel")
+        for hours in (24, 168, 720):
+            d = self.stats.source_levels(["EA1AAA"], hours)
+            self.assertEqual([(s["call"], s["via"], s["n"], s["avg"], s["lo"], s["hi"]) for s in d["series"]], [("EA1AAA-7", "EA1D-3", 2, 30, 20, 40), ("EA1AAA-7", None, 1, 33, 33, 33)])
+            self.assertEqual((d["series"][0]["points"][0]["i"], d["ts"]), (len(d["ts"]) - 1, [b["ts"] for b in self.stats.report(hours)["buckets"]]))
+        self.assertEqual(self.stats.source_levels(["EA1AAA-9"], 24)["series"], [])
+        self.assertEqual(self.stats.level_series("EA1D-3", 24)[0]["n"], 3)
+        # recálculo a partir del log guardado: mismo resultado y una sola vez
+        self.hist.flush()
+        before = self.stats.source_levels(["EA1AAA"], 24)["series"]
+        self.hist.db.execute("DELETE FROM hourly WHERE kind = 'lvsrc'")
+        self.hist.db.execute("PRAGMA user_version = 3")
+        self.stats.started = time.time() + 1
+        self.assertGreater(self.stats.backfill_sources(), 0)
+        self.assertEqual(self.stats.backfill_sources(), 0)
+        self.assertEqual(self.stats.source_levels(["EA1AAA"], 24)["series"], before)
 
     def test_farthest_by_radio(self):
         t = time.time() - 90000

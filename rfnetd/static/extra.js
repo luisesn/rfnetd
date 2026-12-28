@@ -78,6 +78,32 @@ async function loadCoverage(fit) {
   if (fit) map.fitBounds(L.latLng(own.lat, own.lon).toBounds(d.near * 2000));
 }
 
+// ---- nivel de audio de las estaciones elegidas ----
+const S_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+let fl = null, flCalls = null, flGen = 0; const flColor = {};      // el color acompaña a la serie aunque cambie el periodo
+async function loadFollow() {
+  if (!flCalls || !GUEST) flCalls = sData.follow; const gen = ++flGen;
+  try { const d = flCalls.length ? await getJSON("/api/stats?" + qs({hours: $("s-hours").value, src: flCalls.join(",")})) : null; if (gen !== flGen) return; fl = d; $("s-fm").textContent = ""; } catch (e) { $("s-fm").textContent = "✗ " + e.message; return; }
+  drawFollow();
+}
+function drawFollow() {
+  if (!flCalls || !sData || tab !== "stats") return; const can = control || GUEST;
+  $("s-fl").replaceChildren(...flCalls.map(c => { const s = el("span", "chip"), x = el("button", "", c + (can ? " ×" : "")); x.title = "Dejar de mostrar " + c; x.disabled = !can; x.onclick = () => setFollow(flCalls.filter(k => k !== c)); s.append(x); return s; }));
+  $("s-fa").disabled = !can; $("s-fd").replaceChildren(...[...new Set(sData.top.map(t => t.call).concat(sData.levels.map(l => l.call)))].map(c => new Option(c, c)));
+  const rows = fl ? fl.series.map(q => Object.assign(q, {name: q.call + (q.via ? " vía " + q.via : " directa")})) : [], top = rows.slice(0, S_COLORS.length), names = top.map(q => q.name);
+  for (const n of Object.keys(flColor)) if (!names.includes(n)) delete flColor[n];
+  for (const q of top) q.color = flColor[q.name] = flColor[q.name] || S_COLORS.find(c => !Object.values(flColor).includes(c));
+  if (!rows.length) { $("s-fg").replaceChildren(el("div", "unit", flCalls.length ? "No se ha oído a estas estaciones por radio en este periodo." : "Añade una estación para ver su nivel.")); $("s-fv").replaceChildren(); return; }
+  levelLines($("s-fg"), fl, top);
+  table($("s-fv"), ["Estación", "Llega", "Paquetes", "Nivel", "Rango", "Estado"], rows.map(q => ({cells: [q.call, q.via ? "vía " + q.via : "directa", num(q.n), num(q.avg), q.lo + "–" + q.hi, levelState(q.avg, fl)]})));
+  if (rows.length > top.length) $("s-fv").append(el("div", "unit", `En la gráfica, las ${top.length} con más paquetes.`));
+}
+async function setFollow(calls) {
+  try { flCalls = GUEST ? calls : (await post("/api/book", {levels: calls})).levels; sData.follow = flCalls; await loadFollow(); return true; } catch (e) { $("s-fm").textContent = "✗ " + e.message; return false; }
+}
+$("s-fa").onclick = async () => { const c = $("s-fc").value.trim().toUpperCase(); if (c && sData && await setFollow([...new Set(flCalls.concat(c))])) $("s-fc").value = ""; };
+$("s-fc").onkeydown = e => { if (e.key === "Enter") $("s-fa").click(); };
+
 // ---- agenda y plantillas ----
 let book = {contacts: [], templates: [], recent: []}, bookOpen = false;
 async function loadBook() { try { book = await getJSON("/api/book"); drawBook(); } catch (e) {} }

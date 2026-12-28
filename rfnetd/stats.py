@@ -54,8 +54,9 @@ def bearing(lat1, lon1, lat2, lon2):
 class Accumulator:
     """(hora, tipo, clave) -> [n, total, mín, máx]"""
 
-    def __init__(self):
+    def __init__(self, pend=None):
         self.rows = {}
+        self.pend = pend         # (instante, quien transmitió, nivel) de la última línea de nivel: el paquete va a continuación
 
     def add(self, ts, kind, key, value=0.0):
         r = self.rows.setdefault((int(ts // 3600), kind, key), [0, 0.0, value, value])
@@ -63,18 +64,26 @@ class Accumulator:
         r[1] += value
         r[2], r[3] = min(r[2], value), max(r[3], value)
 
+    def level(self, ts, call, value):
+        self.add(ts, "level", call, value)
+        self.pend = (ts, call, value)
+
     def packet(self, ts, pkt):
         d = pkt["dir"]
         self.add(ts, "pkt", d)
         if d == "rx":
-            self.add(ts, "src", pkt.get("gateway") or pkt["src"])
+            src, p = pkt.get("gateway") or pkt["src"], self.pend
+            self.add(ts, "src", src)
+            if p and abs(ts - p[0]) <= 2:      # «origen|quien transmitió»: por digipeater, el nivel es el del digipeater
+                self.add(ts, "lvsrc", src + "|" + p[1], p[2])
+            self.pend = None
         if d in ("rx", "tx", "digi"):
             self.add(ts, "air", "rx" if d == "rx" else "tx", airtime(pkt))
 
     def line(self, ts, text):
         lv = parse_level(text)
         if lv:
-            self.add(ts, "level", lv[0], lv[1])
+            self.level(ts, lv[0], lv[1])
             return
         pkt = aprs.parse_line(text)
         if pkt:
@@ -105,7 +114,7 @@ class Stats:
         """Registra el nivel; devuelve un aviso (texto) si la media de 10 paquetes se sale de rango (uno al día)."""
         ts = ts or time.time()
         with self.lock:
-            self.acc.add(ts, "level", call, value)
+            self.acc.level(ts, call, value)
             r = self.recent.setdefault(call, [0, 0])
             r[0] += 1
             r[1] += value
@@ -121,7 +130,7 @@ class Stats:
 
     def flush(self):
         with self.lock:
-            rows, self.acc = self.acc.rows, Accumulator()
+            rows, self.acc = self.acc.rows, Accumulator(self.acc.pend)
         if rows:
             self.history.add_hourly(rows)
 
@@ -130,6 +139,10 @@ class Stats:
         acc = Accumulator()
         n = self.history.backfill_hourly(acc, self.started)
         return n
+
+    def backfill_sources(self):
+        """Una sola vez: lo mismo para el nivel por estación de origen, que se añadió después."""
+        return self.history.backfill_sources(Accumulator(), self.started)
 
     # --- consulta ---
     def _jump(self, r):
@@ -212,18 +225,41 @@ class Stats:
                 sectors[i]["via"] += 1
         return {"now": now, "cells": list(cells.values()), "sectors": sectors, "near": near, "size": self.CELL}
 
+    @staticmethod
+    def _grid(now, hours):
+        """Tramos del periodo, alineados con la hora local -> (horas por tramo, desfase, [hora de inicio])"""
+        step = 1 if hours <= 48 else 6 if hours <= 200 else 24
+        off = int(time.localtime(now).tm_gmtoff // 3600)
+        first = int(now // 3600) - hours + 1
+        return step, off, list(range((first + off) // step * step - off, int(now // 3600) + 1, step))
+
+    def source_levels(self, calls, hours):
+        """Nivel de audio con que llegan los paquetes de unas estaciones (sin SSID, todos los suyos), según quién los transmitió."""
+        self.flush()
+        now = time.time()
+        step, off, grid = self._grid(now, hours)
+        index, out = {b: i for i, b in enumerate(grid)}, {}
+        for r in self.history.hourly(grid[0], "lvsrc"):
+            src, by = r["key"].split("|")
+            if not any(src == c or ("-" not in c and src.startswith(c + "-")) for c in calls):
+                continue
+            pts = out.setdefault((src, by), {})
+            p = pts.setdefault(index[(r["hour"] + off) // step * step - off], [0, 0.0, r["lo"], r["hi"]])
+            p[0], p[1], p[2], p[3] = p[0] + r["n"], p[1] + r["total"], min(p[2], r["lo"]), max(p[3], r["hi"])
+        rows = []
+        for (src, by), pts in out.items():
+            n = sum(p[0] for p in pts.values())
+            rows.append({"call": src, "via": None if by == src else by, "n": n, "avg": round(sum(p[1] for p in pts.values()) / n, 1),
+                         "lo": min(p[2] for p in pts.values()), "hi": max(p[3] for p in pts.values()),
+                         "points": [{"i": i, "n": p[0], "avg": round(p[1] / p[0], 1), "lo": p[2], "hi": p[3]} for i, p in sorted(pts.items())]})
+        return {"step": step, "ts": [b * 3600 for b in grid], "low": self.low, "high": self.high, "series": sorted(rows, key=lambda r: -r["n"])}
+
     def report(self, hours):
         self.flush()
         now = time.time()
-        step = 1 if hours <= 48 else 6 if hours <= 200 else 24
-        off = int(time.localtime(now).tm_gmtoff // 3600)            # tramos alineados con la hora local
-        first = int(now // 3600) - hours + 1
-        buckets = {}
-        b = (first + off) // step * step - off
-        while b <= now // 3600:
-            buckets[b] = {"ts": b * 3600, "rx": 0, "ig": 0, "tx": 0, "digi": 0, "gated": 0, "ip": 0, "air_rx": 0.0, "air_tx": 0.0}
-            b += step
-        start = min(buckets)
+        step, off, grid = self._grid(now, hours)
+        buckets = {b: {"ts": b * 3600, "rx": 0, "ig": 0, "tx": 0, "digi": 0, "gated": 0, "ip": 0, "air_rx": 0.0, "air_tx": 0.0} for b in grid}
+        start = grid[0]
         top, levels = {}, {}
         for r in self.history.hourly(start):
             bk = buckets.get((r["hour"] + off) // step * step - off)
@@ -243,8 +279,9 @@ class Stats:
             bk["air_rx"], bk["air_tx"] = round(100 * bk["air_rx"] / secs, 2), round(100 * bk["air_tx"] / secs, 2)
         pos = self.history.last_positions(list(levels))
         have = bool(self.lat or self.lon)
+        km = {c: distance_km(self.lat, self.lon, *p) for c, p in pos.items()} if have else {}
         lv = [{"call": c, "n": v[0], "avg": round(v[1] / v[0], 1), "lo": v[2], "hi": v[3], "last": v[4] * 3600,
-               "km": round(distance_km(self.lat, self.lon, *pos[c]), 1) if have and c in pos else None}
+               "km": round(km[c], 1) if km.get(c, MAX_KM + 1) <= MAX_KM else None}
               for c, v in levels.items()]
         far = next(({"call": r["key"], "km": r["km"]} for r in self.farthest(start * 3600, limit=1)), None)
         return {"now": now, "step": step, "buckets": list(buckets.values()), "low": self.low, "high": self.high,
