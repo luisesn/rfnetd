@@ -679,7 +679,7 @@ function msgNode(m) {
   const way = stepsNode(m); if (way) d.append(way);
   const st = TX_STATUS[m.status];
   if (st) d.append(el("div", "t", st.replace("%", m.tries || 1)));
-  if (m.direction === "tx" && (m.status === "failed" || m.status === "rejected")) {
+  if (m.direction === "tx" && (!GUEST || isMe(m.dest)) && (m.status === "failed" || m.status === "rejected")) {
     const b = el("button", "", "Reenviar"); b.dataset.tx = "1"; b.disabled = !txInfo || !txInfo.control || !!txInfo.blocked;
     b.onclick = () => txCmd({action: "message", to: m.dest, text: m.text}, "Mensaje reenviado a " + m.dest + " (esperando ack)"); d.append(b);
   }
